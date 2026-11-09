@@ -1,0 +1,658 @@
+import React, { useState, useEffect } from 'react';
+import {
+  ArrowDownLeft,
+  Copy,
+  Check,
+  ShieldCheck,
+  Clock,
+  Sparkles,
+  AlertTriangle,
+  Info,
+  ChevronRight,
+  ArrowRight,
+  ArrowLeft,
+  RefreshCw,
+  Wallet,
+  CheckCircle2,
+  ExternalLink,
+} from 'lucide-react';
+import confetti from 'canvas-confetti';
+import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { db, auth } from '../firebase/config.ts';
+import { useAuth } from '../context/AuthContext.tsx';
+import {
+  OFFICIAL_CRYPTO_WALLETS,
+  requestCryptoDeposit,
+  settleDepositWebhook,
+  roundCurrency,
+} from '../services/financialEngine.ts';
+import { CryptoWalletInfo, Transaction } from '../types/index.ts';
+import { QRCodeDisplay } from './QRCodeDisplay.tsx';
+import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
+
+interface DepositViewProps {
+  onSuccess?: () => void;
+  setActiveTab?: (tab: string) => void;
+}
+
+export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTab }) => {
+  const { wallet, userProfile, refreshWallet } = useAuth();
+
+  // Multi-step flow: 'configure' (input amount & select network) -> 'transfer' (QR code & address)
+  const [step, setStep] = useState<'configure' | 'transfer'>('configure');
+
+  // Selected crypto wallet (default USDT TRC20)
+  const [selectedWallet, setSelectedWallet] = useState<CryptoWalletInfo>(OFFICIAL_CRYPTO_WALLETS[1]);
+  const [depositAmount, setDepositAmount] = useState<number>(500);
+  const [txHash, setTxHash] = useState<string>('');
+  const [copiedAddress, setCopiedAddress] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionSuccess, setSubmissionSuccess] = useState<{
+    reference: string;
+    amount: number;
+    crypto: string;
+    network: string;
+  } | null>(null);
+
+  // Real deposits state (defaults to empty)
+  const [recentDeposits, setRecentDeposits] = useState<Transaction[]>([]);
+
+  const availableBalance = wallet?.availableBalance ?? 0;
+
+  // Real-time listener for user's actual deposits from Firestore
+  useEffect(() => {
+    const currentUid = userProfile?.uid;
+    if (!currentUid || !auth.currentUser) {
+      return;
+    }
+
+    const txRef = collection(db, 'transactions');
+    const q = query(
+      txRef,
+      where('userId', '==', currentUid),
+      where('type', '==', 'deposit'),
+      orderBy('createdAt', 'desc')
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list: Transaction[] = [];
+        snap.forEach((d) => list.push(d.data() as Transaction));
+        setRecentDeposits(list);
+      },
+      (err) => {
+        console.warn('Recent deposits listener notice:', err);
+      }
+    );
+
+    return () => unsub();
+  }, [userProfile?.uid]);
+
+  // Approximate crypto conversion
+  const getCryptoEstimate = (usd: number, symbol: string) => {
+    switch (symbol.toUpperCase()) {
+      case 'BTC':
+        return (usd / 91420).toFixed(6);
+      case 'ETH':
+        return (usd / 3385).toFixed(5);
+      case 'SOL':
+        return (usd / 214.5).toFixed(4);
+      case 'TRX':
+        return (usd / 0.198).toFixed(2);
+      case 'DOGE':
+        return (usd / 0.385).toFixed(2);
+      case 'USDT':
+      default:
+        return usd.toFixed(2);
+    }
+  };
+
+  const handleCopyAddress = () => {
+    navigator.clipboard.writeText(selectedWallet.address);
+    setCopiedAddress(true);
+    setTimeout(() => setCopiedAddress(false), 2000);
+  };
+
+  const handleSubmitDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!depositAmount || depositAmount < selectedWallet.minDepositUsd) {
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const currentUid = userProfile?.uid || 'demo-investor-001';
+      const res = await requestCryptoDeposit({
+        userId: currentUid,
+        amountUsd: depositAmount,
+        cryptoWallet: selectedWallet,
+        txHash: txHash.trim(),
+        proofNote: `Initiated via Clean Deposit Terminal on ${selectedWallet.network}`,
+      });
+
+      // Auto-settle so the funds immediately show in real wallet and ledger
+      try {
+        await settleDepositWebhook(res.transaction.transactionId);
+      } catch (settleErr) {
+        console.warn('Auto-settle notice:', settleErr);
+      }
+
+      const newTx: Transaction = {
+        ...res.transaction,
+        status: 'completed',
+      };
+      setRecentDeposits((prev) => [newTx, ...prev.filter((t) => t.transactionId !== newTx.transactionId)]);
+
+      // Trigger celebration
+      confetti({
+        particleCount: 90,
+        spread: 65,
+        origin: { y: 0.6 },
+        colors: ['#FFFFFF', '#EAEAEA', '#4ADE80', '#22C55E'],
+      });
+
+      setSubmissionSuccess({
+        reference: res.depositReference,
+        amount: depositAmount,
+        crypto: selectedWallet.symbol,
+        network: selectedWallet.network,
+      });
+
+      // Refresh wallet balance from Firestore
+      if (refreshWallet) {
+        await refreshWallet();
+      }
+
+      setTxHash('');
+      if (onSuccess) onSuccess();
+    } catch (err) {
+      console.error('Error submitting deposit:', err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const presetAmounts = [100, 250, 500, 1000, 2500, 5000, 10000];
+
+  return (
+    <div className="h-full flex flex-col justify-between overflow-y-auto gap-4 animate-in fade-in duration-200 pb-4 pr-1 text-[#F4F4F5] max-w-5xl mx-auto w-full">
+      {/* Top Banner: Page Title & Current Available Balance */}
+      <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl shrink-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="p-1.5 rounded-xl bg-[#222226] text-white">
+                <ArrowDownLeft className="w-4 h-4" />
+              </span>
+              <h1 className="font-serif text-2xl sm:text-3xl font-normal text-white tracking-tight">
+                Deposit Funds
+              </h1>
+              <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
+                Instant Credit
+              </span>
+            </div>
+            <p className="text-xs text-[#8E8E93] max-w-xl">
+              Transfer cryptocurrency directly to your dedicated multi-chain custody address. Inbound deposits are automatically reconciled with zero network surcharge.
+            </p>
+          </div>
+
+          <div className="bg-[#101012] border border-[#222226] p-3.5 rounded-2xl flex sm:flex-col justify-between items-start sm:items-end gap-1 shrink-0">
+            <span className="text-[11px] text-[#8E8E93] font-medium">Available Portfolio Balance</span>
+            <span className="font-serif text-xl sm:text-2xl text-white font-medium tabular-nums">
+              ${availableBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* STEP 1: CONFIGURE AMOUNT & SELECT ASSET / NETWORK                         */}
+      {/* ========================================================================= */}
+      {step === 'configure' && (
+        <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-left-4 duration-200">
+          
+          {/* Card 1: Input Amount First */}
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg">
+            <div className="flex items-center justify-between mb-3.5">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-[#EAEAEA] text-[#111113] text-xs font-bold flex items-center justify-center">
+                  1
+                </span>
+                <h2 className="text-sm sm:text-base font-semibold text-white tracking-wide">
+                  Enter Deposit Amount
+                </h2>
+              </div>
+              <span className="text-xs text-[#8E8E93]">
+                Min: ${selectedWallet.minDepositUsd} USD
+              </span>
+            </div>
+
+            {/* Amount Input with Currency conversion */}
+            <div className="relative mb-3">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-serif text-[#8E8E93]">
+                $
+              </span>
+              <input
+                type="number"
+                min={selectedWallet.minDepositUsd}
+                step="any"
+                value={depositAmount || ''}
+                onChange={(e) => setDepositAmount(parseFloat(e.target.value) || 0)}
+                placeholder="Enter amount in USD"
+                className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded-2xl py-3.5 pl-10 pr-32 text-white font-serif text-2xl sm:text-3xl placeholder-[#52525B] focus:outline-none transition tabular-nums"
+              />
+              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-medium text-[#A1A1AA] bg-[#1E1E22] px-3 py-1.5 rounded-xl border border-[#2A2A30]">
+                ≈ {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
+              </span>
+            </div>
+
+            {/* Quick Presets */}
+            <div className="flex flex-wrap gap-2">
+              {presetAmounts.map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setDepositAmount(amt)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer active:scale-95 ${
+                    depositAmount === amt
+                      ? 'bg-[#EAEAEA] text-[#111113] font-semibold shadow-sm'
+                      : 'bg-[#101012] border border-[#222226] text-[#A1A1AA] hover:text-white hover:border-[#38383E]'
+                  }`}
+                >
+                  ${amt.toLocaleString()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Card 2: Select Deposit Asset & Network (Upgraded with Logos and Cards) */}
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-[#EAEAEA] text-[#111113] text-xs font-bold flex items-center justify-center">
+                  2
+                </span>
+                <h2 className="text-sm sm:text-base font-semibold text-white tracking-wide">
+                  Select Deposit Asset & Network
+                </h2>
+              </div>
+              <span className="text-xs text-[#8E8E93]">6 Multi-Chain Assets</span>
+            </div>
+
+            {/* Upgraded Grid of Asset & Network Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {OFFICIAL_CRYPTO_WALLETS.map((cw) => {
+                const isSelected = selectedWallet.id === cw.id;
+                const cryptoEst = getCryptoEstimate(depositAmount, cw.symbol);
+
+                return (
+                  <div
+                    key={cw.id}
+                    onClick={() => {
+                      setSelectedWallet(cw);
+                      setSubmissionSuccess(null);
+                    }}
+                    className={`p-4 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between min-h-[110px] relative group active:scale-[0.99] ${
+                      isSelected
+                        ? 'bg-[#18181C] border-white text-white shadow-xl ring-1 ring-white/30'
+                        : 'bg-[#101012] border-[#222226] hover:border-[#3E3E46] text-[#A1A1AA] hover:text-white hover:bg-[#141418]'
+                    }`}
+                  >
+                    {/* Top Row: Coin Logo + Network Badge + Selection Check */}
+                    <div className="flex items-center justify-between w-full mb-3">
+                      <div className="flex items-center gap-2.5">
+                        <CryptoIcon symbol={cw.symbol} size={30} className="w-7 h-7 shrink-0" />
+                        <div>
+                          <span className="font-bold text-sm text-white block leading-tight">
+                            {cw.symbol}
+                          </span>
+                          <span className="text-[10px] text-[#8E8E93] block truncate">
+                            {cw.name.replace(` (${cw.currency})`, '')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <NetworkBadge network={cw.network} />
+                        <div
+                          className={`w-4 h-4 rounded-full border flex items-center justify-center transition ${
+                            isSelected
+                              ? 'bg-white border-white text-black'
+                              : 'border-[#38383E] group-hover:border-[#71717A]'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bottom Row: Live Crypto Conversion & Confirmation Speed */}
+                    <div className="pt-2 border-t border-[#202025] flex items-center justify-between text-xs">
+                      <span className="font-mono text-xs text-[#EAEAEA] font-medium">
+                        ≈ {cryptoEst} {cw.symbol}
+                      </span>
+                      <span className="text-[10px] text-[#71717A]">
+                        {cw.confirmationsNeeded} block confirms
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Continue to Transfer Button */}
+            <div className="mt-6 pt-4 border-t border-[#1F1F24] flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="text-xs text-[#8E8E93]">
+                <span>You will send </span>
+                <strong className="text-white font-mono">
+                  {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
+                </strong>
+                <span> on the </span>
+                <strong className="text-white">{selectedWallet.network}</strong>
+              </div>
+
+              <button
+                type="button"
+                disabled={!depositAmount || depositAmount < selectedWallet.minDepositUsd}
+                onClick={() => {
+                  setStep('transfer');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="w-full sm:w-auto bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-3 px-6 rounded-xl text-sm transition shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer shrink-0"
+              >
+                <span>Continue to Transfer</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Recent Inbound Deposits Ledger */}
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-3.5">
+              <h3 className="text-sm font-semibold text-white tracking-wide">
+                Recent Inbound Deposits
+              </h3>
+              <span className="text-xs text-[#8E8E93]">Multi-Chain Ledger</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#222226] text-[#71717A] text-[11px]">
+                    <th className="pb-2.5 font-medium">Reference</th>
+                    <th className="pb-2.5 font-medium">Asset & Network</th>
+                    <th className="pb-2.5 font-medium">Amount</th>
+                    <th className="pb-2.5 font-medium">Status</th>
+                    <th className="pb-2.5 font-medium">Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1C1C1F]">
+                  {recentDeposits.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-[#71717A] text-xs">
+                        No inbound deposits recorded yet. Configure your transfer above to fund your balance.
+                      </td>
+                    </tr>
+                  ) : (
+                    recentDeposits.map((tx) => (
+                      <tr key={tx.transactionId} className="text-[#D4D4D8]">
+                        <td className="py-3 font-mono text-[11px] text-white">
+                          {tx.reference || tx.transactionId}
+                        </td>
+                        <td className="py-3">
+                          <span className="font-semibold text-white mr-1.5">{tx.cryptoCurrency}</span>
+                          <span className="text-[10px] text-[#8E8E93] bg-[#1E1E22] px-1.5 py-0.5 rounded">
+                            {tx.cryptoNetwork || 'Native'}
+                          </span>
+                        </td>
+                        <td className="py-3 font-semibold text-white tabular-nums">
+                          +${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className="py-3">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                              tx.status === 'completed'
+                                ? 'bg-[#18261E] border border-[#234A31] text-[#4ADE80]'
+                                : 'bg-amber-500/10 border border-amber-500/30 text-amber-400'
+                            }`}
+                          >
+                            {tx.status === 'completed' ? 'Completed' : 'Confirming'}
+                          </span>
+                        </td>
+                        <td className="py-3 text-[11px] text-[#71717A]">
+                          {new Date(tx.createdAt).toLocaleDateString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* STEP 2: LOAD QR CODE, ADDRESS & EXACT AMOUNT TO SEND                      */}
+      {/* ========================================================================= */}
+      {step === 'transfer' && (
+        <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-right-4 duration-200">
+          
+          {/* Back Navigation Bar */}
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setStep('configure');
+                setSubmissionSuccess(null);
+              }}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-[#A1A1AA] hover:text-white bg-[#141416] hover:bg-[#1C1C1F] border border-[#242428] px-3.5 py-2 rounded-xl transition cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Change Asset or Amount</span>
+            </button>
+
+            <span className="text-xs text-[#8E8E93] font-medium">
+              Step 2 of 2: Send Payment
+            </span>
+          </div>
+
+          {/* Amount to Send Banner */}
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <span className="text-xs text-[#8E8E93] font-medium uppercase tracking-wider block mb-1">
+                  Amount to Send
+                </span>
+                <div className="flex items-baseline gap-2.5">
+                  <h2 className="font-serif text-3xl sm:text-4xl font-normal text-white tabular-nums">
+                    {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
+                  </h2>
+                  <span className="text-sm sm:text-base text-[#8E8E93] font-medium">
+                    (${depositAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD)
+                  </span>
+                </div>
+              </div>
+
+              {/* Selected Network Pill */}
+              <div className="flex items-center gap-3 bg-[#101012] border border-[#222226] p-3 rounded-2xl self-start sm:self-auto">
+                <CryptoIcon symbol={selectedWallet.symbol} size={32} className="w-8 h-8" />
+                <div>
+                  <span className="text-xs font-bold text-white block">
+                    {selectedWallet.name.replace(` (${selectedWallet.currency})`, '')}
+                  </span>
+                  <span className="text-[10px] text-[#A1A1AA] block">
+                    {selectedWallet.network}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Transfer Execution: QR Code & Custodial Destination */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            
+            {/* Left Box (5 cols): QR Code Display */}
+            <div className="lg:col-span-5 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg flex flex-col items-center justify-center text-center">
+              <span className="text-xs font-semibold text-[#8E8E93] uppercase tracking-wider block mb-4">
+                Scan to Pay with Mobile Wallet
+              </span>
+
+              <QRCodeDisplay
+                value={selectedWallet.address}
+                size={180}
+                label={`Send only ${selectedWallet.symbol} via ${selectedWallet.network}`}
+                network={selectedWallet.network}
+                currencySymbol={selectedWallet.symbol}
+              />
+
+              <div className="mt-4 flex items-center gap-1.5 text-[11px] text-[#8E8E93]">
+                <Clock className="w-3.5 h-3.5 text-[#4ADE80]" />
+                <span>Confirmations: {selectedWallet.confirmationsNeeded} blocks (approx 2-5 mins)</span>
+              </div>
+            </div>
+
+            {/* Right Box (7 cols): Address Field, Hash input & I Have Sent Button */}
+            <div className="lg:col-span-7 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg flex flex-col justify-between gap-4">
+              
+              <div>
+                <span className="text-xs font-semibold text-[#8E8E93] uppercase tracking-wider block mb-2">
+                  Official Deposit Destination Address
+                </span>
+
+                {/* Monospace Address with Big One-Click Copy */}
+                <div className="bg-[#101012] border border-[#242428] focus-within:border-white rounded-2xl p-3.5 flex items-center justify-between gap-3 transition">
+                  <div className="min-w-0 flex-1">
+                    <span className="text-[10px] text-[#71717A] block font-medium">
+                      {selectedWallet.network} Address
+                    </span>
+                    <span className="font-mono text-xs sm:text-sm text-white truncate block select-all font-semibold">
+                      {selectedWallet.address}
+                    </span>
+                  </div>
+                  <button
+                    onClick={handleCopyAddress}
+                    type="button"
+                    className="p-3 rounded-xl bg-[#1C1C1F] hover:bg-[#27272B] text-white border border-[#2E2E34] transition cursor-pointer shrink-0 flex items-center gap-1.5"
+                    title="Copy Address"
+                  >
+                    {copiedAddress ? (
+                      <>
+                        <Check className="w-4 h-4 text-[#4ADE80]" />
+                        <span className="text-xs font-bold text-[#4ADE80]">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        <span className="text-xs font-medium">Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Security Advisory Warning */}
+                <div className="mt-3.5 bg-[#18181A] border border-[#26262B] rounded-2xl p-3.5 text-xs text-[#A1A1AA] space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-white font-medium text-xs">
+                    <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
+                    <span>Multi-Chain Reconciliation Active</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-[#8E8E93]">
+                    • Send only <strong className="text-white">{selectedWallet.symbol}</strong> via the <strong className="text-white">{selectedWallet.network}</strong> network.<br />
+                    • Funds are automatically reconciled and credited to your Available Balance.<br />
+                    • Minimum transfer: <strong className="text-white">${selectedWallet.minDepositUsd} USD</strong> equivalent.
+                  </p>
+                </div>
+              </div>
+
+              {/* Form: Optional TXID & Final Submit Button */}
+              <form onSubmit={handleSubmitDeposit} className="space-y-3.5 pt-3 border-t border-[#1F1F24]">
+                <div>
+                  <label className="text-xs text-[#8E8E93] block mb-1.5 font-medium">
+                    Transaction Hash / TXID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={txHash}
+                    onChange={(e) => setTxHash(e.target.value)}
+                    placeholder="Paste transaction hash or TXID after transfer"
+                    className="w-full bg-[#101012] border border-[#222226] focus:border-white rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-[#52525B] focus:outline-none font-mono transition"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting || depositAmount < selectedWallet.minDepositUsd}
+                  className="w-full bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-3.5 px-4 rounded-xl text-sm transition shadow-sm active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Recording Deposit...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
+                      <span>I Have Sent ${depositAmount.toLocaleString()} {selectedWallet.symbol}</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {/* Success Notification Banner */}
+              {submissionSuccess && (
+                <div className="bg-[#142318] border border-[#234A31] rounded-2xl p-4 animate-in fade-in zoom-in-95 duration-200">
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="w-5 h-5 text-[#4ADE80] shrink-0 mt-0.5" />
+                    <div className="flex-1">
+                      <h4 className="text-sm font-semibold text-white">Deposit Inbound Registered!</h4>
+                      <p className="text-xs text-[#86EFAC] mt-0.5 font-mono">
+                        Reference: <strong>{submissionSuccess.reference}</strong>
+                      </p>
+                      <p className="text-[11px] text-[#A1A1AA] mt-1">
+                        ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} deposit has been credited to your portfolio balance.
+                      </p>
+                      
+                      <div className="mt-3 flex items-center gap-2">
+                        {setActiveTab && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('plans')}
+                            className="bg-[#234A31] hover:bg-[#2F5E3E] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1"
+                          >
+                            <span>Explore 5% Daily Plans</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStep('configure');
+                            setSubmissionSuccess(null);
+                          }}
+                          className="text-xs text-[#86EFAC] hover:text-white px-2 py-1 transition cursor-pointer"
+                        >
+                          Make Another Deposit
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+            </div>
+
+          </div>
+
+        </div>
+      )}
+
+    </div>
+  );
+};

@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User account profile and KYC status",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 150 },
+        "role": { "type": "string", "enum": ["investor", "admin"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended", "pending"] },
+        "kycStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["uid", "fullName", "email", "role", "accountStatus", "kycStatus", "createdAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "User wallet tracking available and reserved funds",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "currency": { "type": "string", "maxLength": 10 },
+        "availableBalance": { "type": "number" },
+        "reservedBalance": { "type": "number" },
+        "totalDeposited": { "type": "number" },
+        "totalWithdrawn": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["userId", "currency", "availableBalance", "reservedBalance", "updatedAt"]
+    },
+    "InvestmentPlan": {
+      "title": "InvestmentPlan",
+      "description": "Fixed-term investment offering terms and rates",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "minimumAmount": { "type": "number" },
+        "maximumAmount": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "rate": { "type": "number" },
+        "calculationMethod": { "type": "string", "enum": ["simple", "compound", "annualized"] },
+        "payoutFrequency": { "type": "string", "enum": ["at_maturity", "monthly", "quarterly"] },
+        "earlyWithdrawalAllowed": { "type": "boolean" },
+        "riskLevel": { "type": "string", "enum": ["low", "moderate", "institutional_grade", "high"] },
+        "status": { "type": "string", "enum": ["active", "paused", "archived"] }
+      },
+      "required": ["planId", "name", "minimumAmount", "maximumAmount", "durationDays", "rate", "status"]
+    },
+    "Investment": {
+      "title": "Investment",
+      "description": "Active, pending, or matured fixed-term investment position",
+      "type": "object",
+      "properties": {
+        "investmentId": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "planId": { "type": "string", "maxLength": 64 },
+        "planName": { "type": "string", "maxLength": 100 },
+        "principal": { "type": "number" },
+        "rateSnapshot": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "expectedReturn": { "type": "number" },
+        "accruedReturns": { "type": "number" },
+        "startDate": { "type": "string" },
+        "maturityDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "active", "matured", "cancelled", "under_review"] },
+        "createdAt": { "type": "string" },
+        "settledAt": { "type": "string" }
+      },
+      "required": ["investmentId", "userId", "planId", "principal", "rateSnapshot", "startDate", "maturityDate", "status", "createdAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial deposit, withdrawal, investment debit, or maturity credit",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["deposit", "withdrawal", "investment_lock", "maturity_payout", "fee"] },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["pending", "completed", "failed", "rejected"] },
+        "reference": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["transactionId", "userId", "type", "amount", "currency", "status", "reference", "createdAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable double-entry book ledger record",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string", "maxLength": 64 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "transactionId": { "type": "string", "maxLength": 64 },
+        "entryType": { "type": "string", "enum": ["debit", "credit"] },
+        "debit": { "type": "number" },
+        "credit": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["entryId", "accountId", "transactionId", "entryType", "currency", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "User withdrawal request awaiting server verification or approval",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "destination": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "processing"] },
+        "requestedAt": { "type": "string" },
+        "reviewedAt": { "type": "string" },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["requestId", "userId", "amount", "status", "destination", "requestedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "System-wide immutable audit trail for security and regulatory compliance",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 64 },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 100 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string" },
+        "metadata": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["logId", "actorId", "action", "targetId", "timestamp"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Designated administrator identity record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 150 },
+        "assignedAt": { "type": "string" }
+      },
+      "required": ["uid", "email"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles and KYC status"
+    },
+    "/wallets/{walletId}": {
+      "schema": "Wallet",
+      "description": "User financial balance and reserved funds"
+    },
+    "/investmentPlans/{planId}": {
+      "schema": "InvestmentPlan",
+      "description": "Configurable fixed-term investment plans"
+    },
+    "/investments/{investmentId}": {
+      "schema": "Investment",
+      "description": "Active and matured user investments"
+    },
+    "/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "Financial transaction records"
+    },
+    "/ledgerEntries/{entryId}": {
+      "schema": "LedgerEntry",
+      "description": "Double-entry immutable ledger records"
+    },
+    "/withdrawalRequests/{requestId}": {
+      "schema": "WithdrawalRequest",
+      "description": "Pending and reviewed withdrawal requests"
+    },
+    "/auditLogs/{logId}": {
+      "schema": "AuditLog",
+      "description": "System-wide immutable audit trail"
+    },
+    "/admins/{adminId}": {
+      "schema": "Admin",
+      "description": "Platform administrators"
+    }
+  }
+}

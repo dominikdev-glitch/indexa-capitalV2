@@ -1,0 +1,6 @@
+{
+  "name": "INDEXA CAPITAL - Fixed-Term Investment Platform",
+  "description": "Indexa Capital (Indexacapitaltrades.com) - Premier fixed-term investment platform offering 5% daily profits across 10, 20, 30, and 40-day cycles with multi-chain cryptocurrency custody.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
