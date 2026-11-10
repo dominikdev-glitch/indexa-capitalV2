@@ -11,9 +11,10 @@ import {
   Lock,
   HelpCircle,
   FileText,
-  Bot,
-  Sparkles,
   X,
+  ArrowUpRight,
+  Layers,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 
@@ -36,7 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onClo
     {
       id: 'plans',
       label: 'Plans',
-      icon: Sparkles,
+      icon: Layers,
       badge: '5% Daily',
     },
     {
@@ -46,9 +47,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onClo
       badge: 'Instant',
     },
     {
+      id: 'withdraw',
+      label: 'Withdraw Funds',
+      icon: ArrowUpRight,
+      badge: 'Payout',
+    },
+    {
+      id: 'referral',
+      label: 'Referral & Partner',
+      icon: Users,
+      badge: '10% Bonus',
+    },
+    {
       id: 'investments',
       label: 'Positions',
-      icon: Wallet,
+      icon: TrendingUp,
       badge: null,
     },
     {

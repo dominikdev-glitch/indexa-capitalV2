@@ -124,7 +124,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden gap-2.5 sm:gap-3 animate-in fade-in duration-200">
+    <div className="w-full flex flex-col gap-3 sm:gap-4 animate-in fade-in duration-150 max-w-5xl mx-auto text-[#F4F4F5]">
       {/* Header & Filter Controls */}
       <div className="bg-[#141416] border border-[#242428] rounded-lg p-3 sm:p-4 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-2">
         <div>
@@ -211,7 +211,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           </button>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 pr-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
           {filtered.map((inv) => {
             const completed = inv.payoutsCompleted || 0;
             const total = inv.cyclesTotal || 10;

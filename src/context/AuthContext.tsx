@@ -44,6 +44,7 @@ interface AuthContextType {
   submitKYC: (details: { fullName: string; investorTier: 'standard' | 'qualified' | 'institutional'; companyName?: string }) => Promise<void>;
   markNotificationAsRead: (id: string) => Promise<void>;
   refreshWallet: () => Promise<void>;
+  updateAvatar: (avatarId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -103,6 +104,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             profile = userSnap.data() as UserProfile;
           }
 
+          const cachedAvatar = localStorage.getItem('user_avatar') || 'avatar_1';
+          if (!profile.avatar) {
+            profile.avatar = cachedAvatar;
+          }
+
           setUserProfile(profile);
 
           // Get or create wallet
@@ -114,6 +120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         // Real site fallback for unauthenticated visitor
         const demoUid = 'investor-guest';
+        const cachedAvatar = localStorage.getItem('user_avatar') || 'avatar_1';
         const defaultProfile: UserProfile = {
           uid: demoUid,
           fullName: 'Investor',
@@ -123,6 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           kycStatus: 'verified',
           createdAt: new Date().toISOString(),
           investorTier: 'standard',
+          avatar: cachedAvatar,
         };
         setUserProfile(defaultProfile);
         setWallet({
@@ -286,6 +294,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateAvatar = async (avatarId: string) => {
+    try {
+      localStorage.setItem('user_avatar', avatarId);
+      setUserProfile((prev) => (prev ? { ...prev, avatar: avatarId } : null));
+
+      const currentUid = firebaseUser?.uid || userProfile?.uid;
+      if (currentUid && !currentUid.startsWith('demo-') && !currentUid.startsWith('investor-guest') && auth.currentUser) {
+        const userDocRef = doc(db, 'users', currentUid);
+        await updateDoc(userDocRef, {
+          avatar: avatarId,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to persist avatar to firestore:', err);
+    }
+  };
+
   const isAdmin = userProfile?.role === 'admin' || userProfile?.email === ADMIN_EMAIL;
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -305,6 +331,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         submitKYC,
         markNotificationAsRead,
         refreshWallet,
+        updateAvatar,
       }}
     >
       {children}

@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowDownLeft,
   Copy,
   Check,
   ShieldCheck,
   Clock,
-  Sparkles,
   AlertTriangle,
   Info,
   ChevronRight,
@@ -37,6 +36,7 @@ interface DepositViewProps {
 
 export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTab }) => {
   const { wallet, userProfile, refreshWallet } = useAuth();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Multi-step flow: 'configure' (input amount & select network) -> 'transfer' (QR code & address)
   const [step, setStep] = useState<'configure' | 'transfer'>('configure');
@@ -58,6 +58,14 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
   const [recentDeposits, setRecentDeposits] = useState<Transaction[]>([]);
 
   const availableBalance = wallet?.availableBalance ?? 0;
+
+  // Ensure scroll container starts from the very top when changing steps
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [step]);
 
   // Real-time listener for user's actual deposits from Firestore
   useEffect(() => {
@@ -176,61 +184,64 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
   const presetAmounts = [100, 250, 500, 1000, 2500, 5000, 10000];
 
   return (
-    <div className="h-full flex flex-col justify-between overflow-y-auto gap-4 animate-in fade-in duration-200 pb-4 pr-1 text-[#F4F4F5] max-w-5xl mx-auto w-full">
-      {/* Top Banner: Page Title & Current Available Balance */}
-      <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl shrink-0">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="p-1.5 rounded-xl bg-[#222226] text-white">
-                <ArrowDownLeft className="w-4 h-4" />
-              </span>
-              <h1 className="font-serif text-2xl sm:text-3xl font-normal text-white tracking-tight">
-                Deposit Funds
-              </h1>
-              <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
-                Instant Credit
-              </span>
-            </div>
-            <p className="text-xs text-[#8E8E93] max-w-xl">
-              Transfer cryptocurrency directly to your dedicated multi-chain custody address. Inbound deposits are automatically reconciled with zero network surcharge.
-            </p>
-          </div>
-
-          <div className="bg-[#101012] border border-[#222226] p-3.5 rounded-2xl flex sm:flex-col justify-between items-start sm:items-end gap-1 shrink-0">
-            <span className="text-[11px] text-[#8E8E93] font-medium">Available Portfolio Balance</span>
-            <span className="font-serif text-xl sm:text-2xl text-white font-medium tabular-nums">
-              ${availableBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </span>
-          </div>
-        </div>
-      </div>
-
+    <div
+      ref={scrollContainerRef}
+      className="w-full flex flex-col gap-3.5 animate-in fade-in duration-150 text-[#F4F4F5] max-w-5xl mx-auto"
+    >
       {/* ========================================================================= */}
       {/* STEP 1: CONFIGURE AMOUNT & SELECT ASSET / NETWORK                         */}
       {/* ========================================================================= */}
       {step === 'configure' && (
-        <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-left-4 duration-200">
+        <div className="flex flex-col gap-3.5 animate-in fade-in slide-in-from-left-4 duration-200">
           
+          {/* Top Banner (Only on Configure view, removed from QR page) */}
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl shrink-0">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="p-1 rounded-xl bg-[#222226] text-white">
+                    <ArrowDownLeft className="w-3.5 h-3.5" />
+                  </span>
+                  <h1 className="font-serif text-xl sm:text-2xl font-normal text-white tracking-tight">
+                    Deposit Funds
+                  </h1>
+                  <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
+                    Instant Credit
+                  </span>
+                </div>
+                <p className="text-xs text-[#8E8E93] max-w-xl">
+                  Transfer cryptocurrency directly to your dedicated custody address. Inbound deposits are automatically reconciled with zero network surcharge.
+                </p>
+              </div>
+
+              <div className="bg-[#101012] border border-[#222226] p-3 rounded-2xl flex sm:flex-col justify-between items-start sm:items-end gap-1 shrink-0">
+                <span className="text-[11px] text-[#8E8E93] font-medium">Available Balance</span>
+                <span className="font-serif text-lg sm:text-xl text-white font-medium tabular-nums">
+                  ${availableBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Card 1: Input Amount First */}
-          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg">
-            <div className="flex items-center justify-between mb-3.5">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-lg">
+            <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-[#EAEAEA] text-[#111113] text-xs font-bold flex items-center justify-center">
+                <span className="w-5 h-5 rounded-full bg-[#EAEAEA] text-[#111113] text-[11px] font-bold flex items-center justify-center">
                   1
                 </span>
-                <h2 className="text-sm sm:text-base font-semibold text-white tracking-wide">
+                <h2 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
                   Enter Deposit Amount
                 </h2>
               </div>
-              <span className="text-xs text-[#8E8E93]">
+              <span className="text-[11px] text-[#8E8E93]">
                 Min: ${selectedWallet.minDepositUsd} USD
               </span>
             </div>
 
             {/* Amount Input with Currency conversion */}
             <div className="relative mb-3">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-serif text-[#8E8E93]">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-serif text-[#8E8E93]">
                 $
               </span>
               <input
@@ -240,9 +251,9 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                 value={depositAmount || ''}
                 onChange={(e) => setDepositAmount(parseFloat(e.target.value) || 0)}
                 placeholder="Enter amount in USD"
-                className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded-2xl py-3.5 pl-10 pr-32 text-white font-serif text-2xl sm:text-3xl placeholder-[#52525B] focus:outline-none transition tabular-nums"
+                className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded-xl py-3 pl-9 pr-32 text-white font-serif text-xl sm:text-2xl placeholder-[#52525B] focus:outline-none transition tabular-nums"
               />
-              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-medium text-[#A1A1AA] bg-[#1E1E22] px-3 py-1.5 rounded-xl border border-[#2A2A30]">
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-[#A1A1AA] bg-[#1E1E22] px-2.5 py-1 rounded-lg border border-[#2A2A30]">
                 ≈ {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
               </span>
             </div>
@@ -254,7 +265,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   key={amt}
                   type="button"
                   onClick={() => setDepositAmount(amt)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer active:scale-95 ${
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition cursor-pointer active:scale-95 ${
                     depositAmount === amt
                       ? 'bg-[#EAEAEA] text-[#111113] font-semibold shadow-sm'
                       : 'bg-[#101012] border border-[#222226] text-[#A1A1AA] hover:text-white hover:border-[#38383E]'
@@ -267,21 +278,21 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
           </div>
 
           {/* Card 2: Select Deposit Asset & Network (Upgraded with Logos and Cards) */}
-          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-lg">
+            <div className="flex items-center justify-between mb-3.5">
               <div className="flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-[#EAEAEA] text-[#111113] text-xs font-bold flex items-center justify-center">
+                <span className="w-5 h-5 rounded-full bg-[#EAEAEA] text-[#111113] text-[11px] font-bold flex items-center justify-center">
                   2
                 </span>
-                <h2 className="text-sm sm:text-base font-semibold text-white tracking-wide">
+                <h2 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
                   Select Deposit Asset & Network
                 </h2>
               </div>
-              <span className="text-xs text-[#8E8E93]">6 Multi-Chain Assets</span>
+              <span className="text-[11px] text-[#8E8E93]">6 Multi-Chain Assets</span>
             </div>
 
-            {/* Upgraded Grid of Asset & Network Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {/* Upgraded Grid of Asset & Network Cards: 2 per row */}
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
               {OFFICIAL_CRYPTO_WALLETS.map((cw) => {
                 const isSelected = selectedWallet.id === cw.id;
                 const cryptoEst = getCryptoEstimate(depositAmount, cw.symbol);
@@ -293,18 +304,18 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                       setSelectedWallet(cw);
                       setSubmissionSuccess(null);
                     }}
-                    className={`p-4 rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between min-h-[110px] relative group active:scale-[0.99] ${
+                    className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between min-h-[96px] sm:min-h-[104px] relative group active:scale-[0.98] ${
                       isSelected
                         ? 'bg-[#18181C] border-white text-white shadow-xl ring-1 ring-white/30'
                         : 'bg-[#101012] border-[#222226] hover:border-[#3E3E46] text-[#A1A1AA] hover:text-white hover:bg-[#141418]'
                     }`}
                   >
                     {/* Top Row: Coin Logo + Network Badge + Selection Check */}
-                    <div className="flex items-center justify-between w-full mb-3">
-                      <div className="flex items-center gap-2.5">
-                        <CryptoIcon symbol={cw.symbol} size={30} className="w-7 h-7 shrink-0" />
-                        <div>
-                          <span className="font-bold text-sm text-white block leading-tight">
+                    <div className="flex items-start justify-between gap-1 w-full mb-1.5">
+                      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                        <CryptoIcon symbol={cw.symbol} size={26} className="w-6 h-6 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-bold text-xs sm:text-sm text-white block leading-tight truncate">
                             {cw.symbol}
                           </span>
                           <span className="text-[10px] text-[#8E8E93] block truncate">
@@ -313,10 +324,10 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <NetworkBadge network={cw.network} />
+                      <div className="flex items-center gap-1 shrink-0">
+                        <NetworkBadge network={cw.network} compact={true} />
                         <div
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center transition ${
+                          className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center transition shrink-0 ${
                             isSelected
                               ? 'bg-white border-white text-black'
                               : 'border-[#38383E] group-hover:border-[#71717A]'
@@ -329,11 +340,11 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
                     {/* Bottom Row: Live Crypto Conversion & Confirmation Speed */}
                     <div className="pt-2 border-t border-[#202025] flex items-center justify-between text-xs">
-                      <span className="font-mono text-xs text-[#EAEAEA] font-medium">
+                      <span className="font-mono text-[10px] sm:text-[11px] text-[#EAEAEA] font-medium truncate">
                         ≈ {cryptoEst} {cw.symbol}
                       </span>
-                      <span className="text-[10px] text-[#71717A]">
-                        {cw.confirmationsNeeded} block confirms
+                      <span className="text-[9px] sm:text-[10px] text-[#71717A] shrink-0 ml-1">
+                        {cw.confirmationsNeeded} conf.
                       </span>
                     </div>
                   </div>
@@ -342,13 +353,13 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
             </div>
 
             {/* Continue to Transfer Button */}
-            <div className="mt-6 pt-4 border-t border-[#1F1F24] flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="mt-5 pt-3.5 border-t border-[#1F1F24] flex flex-col sm:flex-row items-center justify-between gap-3">
               <div className="text-xs text-[#8E8E93]">
                 <span>You will send </span>
                 <strong className="text-white font-mono">
                   {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
                 </strong>
-                <span> on the </span>
+                <span> on </span>
                 <strong className="text-white">{selectedWallet.network}</strong>
               </div>
 
@@ -357,59 +368,62 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                 disabled={!depositAmount || depositAmount < selectedWallet.minDepositUsd}
                 onClick={() => {
                   setStep('transfer');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  if (scrollContainerRef.current) {
+                    scrollContainerRef.current.scrollTop = 0;
+                  }
+                  window.scrollTo({ top: 0, behavior: 'instant' });
                 }}
-                className="w-full sm:w-auto bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-3 px-6 rounded-xl text-sm transition shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer shrink-0"
+                className="w-full sm:w-auto bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-2.5 px-5 rounded-xl text-xs sm:text-sm transition shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer shrink-0"
               >
                 <span>Continue to Transfer</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
           {/* Recent Inbound Deposits Ledger */}
-          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-3.5">
-              <h3 className="text-sm font-semibold text-white tracking-wide">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
                 Recent Inbound Deposits
               </h3>
-              <span className="text-xs text-[#8E8E93]">Multi-Chain Ledger</span>
+              <span className="text-[11px] text-[#8E8E93]">Multi-Chain Ledger</span>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-[#222226] text-[#71717A] text-[11px]">
-                    <th className="pb-2.5 font-medium">Reference</th>
-                    <th className="pb-2.5 font-medium">Asset & Network</th>
-                    <th className="pb-2.5 font-medium">Amount</th>
-                    <th className="pb-2.5 font-medium">Status</th>
-                    <th className="pb-2.5 font-medium">Timestamp</th>
+                  <tr className="border-b border-[#222226] text-[#71717A] text-[10px]">
+                    <th className="pb-2 font-medium">Reference</th>
+                    <th className="pb-2 font-medium">Asset & Network</th>
+                    <th className="pb-2 font-medium">Amount</th>
+                    <th className="pb-2 font-medium">Status</th>
+                    <th className="pb-2 font-medium">Timestamp</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C1C1F]">
                   {recentDeposits.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-[#71717A] text-xs">
+                      <td colSpan={5} className="py-6 text-center text-[#71717A] text-xs">
                         No inbound deposits recorded yet. Configure your transfer above to fund your balance.
                       </td>
                     </tr>
                   ) : (
                     recentDeposits.map((tx) => (
                       <tr key={tx.transactionId} className="text-[#D4D4D8]">
-                        <td className="py-3 font-mono text-[11px] text-white">
+                        <td className="py-2.5 font-mono text-[11px] text-white">
                           {tx.reference || tx.transactionId}
                         </td>
-                        <td className="py-3">
+                        <td className="py-2.5">
                           <span className="font-semibold text-white mr-1.5">{tx.cryptoCurrency}</span>
                           <span className="text-[10px] text-[#8E8E93] bg-[#1E1E22] px-1.5 py-0.5 rounded">
                             {tx.cryptoNetwork || 'Native'}
                           </span>
                         </td>
-                        <td className="py-3 font-semibold text-white tabular-nums">
+                        <td className="py-2.5 font-semibold text-white tabular-nums">
                           +${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="py-3">
+                        <td className="py-2.5">
                           <span
                             className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                               tx.status === 'completed'
@@ -420,7 +434,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                             {tx.status === 'completed' ? 'Completed' : 'Confirming'}
                           </span>
                         </td>
-                        <td className="py-3 text-[11px] text-[#71717A]">
+                        <td className="py-2.5 text-[11px] text-[#71717A]">
                           {new Date(tx.createdAt).toLocaleDateString(undefined, {
                             month: 'short',
                             day: 'numeric',
@@ -440,10 +454,10 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
       )}
 
       {/* ========================================================================= */}
-      {/* STEP 2: LOAD QR CODE, ADDRESS & EXACT AMOUNT TO SEND                      */}
+      {/* STEP 2: LOAD QR CODE, ADDRESS & EXACT AMOUNT TO SEND (TOP NAV REMOVED)    */}
       {/* ========================================================================= */}
       {step === 'transfer' && (
-        <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-right-4 duration-200">
+        <div className="flex flex-col gap-3.5 animate-in fade-in slide-in-from-right-4 duration-200">
           
           {/* Back Navigation Bar */}
           <div className="flex items-center justify-between">
@@ -452,6 +466,9 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
               onClick={() => {
                 setStep('configure');
                 setSubmissionSuccess(null);
+                if (scrollContainerRef.current) {
+                  scrollContainerRef.current.scrollTop = 0;
+                }
               }}
               className="inline-flex items-center gap-2 text-xs font-semibold text-[#A1A1AA] hover:text-white bg-[#141416] hover:bg-[#1C1C1F] border border-[#242428] px-3.5 py-2 rounded-xl transition cursor-pointer"
             >
@@ -459,31 +476,31 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
               <span>Change Asset or Amount</span>
             </button>
 
-            <span className="text-xs text-[#8E8E93] font-medium">
+            <span className="text-[11px] text-[#8E8E93] font-medium">
               Step 2 of 2: Send Payment
             </span>
           </div>
 
           {/* Amount to Send Banner */}
-          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-xl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <span className="text-xs text-[#8E8E93] font-medium uppercase tracking-wider block mb-1">
+                <span className="text-[11px] text-[#8E8E93] font-medium uppercase tracking-wider block mb-0.5">
                   Amount to Send
                 </span>
-                <div className="flex items-baseline gap-2.5">
-                  <h2 className="font-serif text-3xl sm:text-4xl font-normal text-white tabular-nums">
+                <div className="flex items-baseline gap-2">
+                  <h2 className="font-serif text-2xl sm:text-3xl font-normal text-white tabular-nums">
                     {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
                   </h2>
-                  <span className="text-sm sm:text-base text-[#8E8E93] font-medium">
+                  <span className="text-xs sm:text-sm text-[#8E8E93] font-medium">
                     (${depositAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD)
                   </span>
                 </div>
               </div>
 
               {/* Selected Network Pill */}
-              <div className="flex items-center gap-3 bg-[#101012] border border-[#222226] p-3 rounded-2xl self-start sm:self-auto">
-                <CryptoIcon symbol={selectedWallet.symbol} size={32} className="w-8 h-8" />
+              <div className="flex items-center gap-2.5 bg-[#101012] border border-[#222226] p-2.5 rounded-2xl self-start sm:self-auto">
+                <CryptoIcon symbol={selectedWallet.symbol} size={28} className="w-7 h-7" />
                 <div>
                   <span className="text-xs font-bold text-white block">
                     {selectedWallet.name.replace(` (${selectedWallet.currency})`, '')}
@@ -497,73 +514,73 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
           </div>
 
           {/* Transfer Execution: QR Code & Custodial Destination */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
             
             {/* Left Box (5 cols): QR Code Display */}
-            <div className="lg:col-span-5 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg flex flex-col items-center justify-center text-center">
-              <span className="text-xs font-semibold text-[#8E8E93] uppercase tracking-wider block mb-4">
+            <div className="lg:col-span-5 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-lg flex flex-col items-center justify-center text-center">
+              <span className="text-[11px] font-semibold text-[#8E8E93] uppercase tracking-wider block mb-3">
                 Scan to Pay with Mobile Wallet
               </span>
 
               <QRCodeDisplay
                 value={selectedWallet.address}
-                size={180}
+                size={175}
                 label={`Send only ${selectedWallet.symbol} via ${selectedWallet.network}`}
                 network={selectedWallet.network}
                 currencySymbol={selectedWallet.symbol}
               />
 
-              <div className="mt-4 flex items-center gap-1.5 text-[11px] text-[#8E8E93]">
+              <div className="mt-3.5 flex items-center gap-1.5 text-[10px] text-[#8E8E93]">
                 <Clock className="w-3.5 h-3.5 text-[#4ADE80]" />
                 <span>Confirmations: {selectedWallet.confirmationsNeeded} blocks (approx 2-5 mins)</span>
               </div>
             </div>
 
             {/* Right Box (7 cols): Address Field, Hash input & I Have Sent Button */}
-            <div className="lg:col-span-7 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-5 sm:p-6 shadow-lg flex flex-col justify-between gap-4">
+            <div className="lg:col-span-7 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-lg flex flex-col justify-between gap-3.5">
               
               <div>
-                <span className="text-xs font-semibold text-[#8E8E93] uppercase tracking-wider block mb-2">
+                <span className="text-[11px] font-semibold text-[#8E8E93] uppercase tracking-wider block mb-1.5">
                   Official Deposit Destination Address
                 </span>
 
                 {/* Monospace Address with Big One-Click Copy */}
-                <div className="bg-[#101012] border border-[#242428] focus-within:border-white rounded-2xl p-3.5 flex items-center justify-between gap-3 transition">
+                <div className="bg-[#101012] border border-[#242428] focus-within:border-white rounded-xl p-3 flex items-center justify-between gap-2.5 transition">
                   <div className="min-w-0 flex-1">
                     <span className="text-[10px] text-[#71717A] block font-medium">
                       {selectedWallet.network} Address
                     </span>
-                    <span className="font-mono text-xs sm:text-sm text-white truncate block select-all font-semibold">
+                    <span className="font-mono text-xs text-white truncate block select-all font-semibold">
                       {selectedWallet.address}
                     </span>
                   </div>
                   <button
                     onClick={handleCopyAddress}
                     type="button"
-                    className="p-3 rounded-xl bg-[#1C1C1F] hover:bg-[#27272B] text-white border border-[#2E2E34] transition cursor-pointer shrink-0 flex items-center gap-1.5"
+                    className="p-2.5 rounded-lg bg-[#1C1C1F] hover:bg-[#27272B] text-white border border-[#2E2E34] transition cursor-pointer shrink-0 flex items-center gap-1"
                     title="Copy Address"
                   >
                     {copiedAddress ? (
                       <>
-                        <Check className="w-4 h-4 text-[#4ADE80]" />
-                        <span className="text-xs font-bold text-[#4ADE80]">Copied</span>
+                        <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
+                        <span className="text-[11px] font-bold text-[#4ADE80]">Copied</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-4 h-4" />
-                        <span className="text-xs font-medium">Copy</span>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span className="text-[11px] font-medium">Copy</span>
                       </>
                     )}
                   </button>
                 </div>
 
                 {/* Security Advisory Warning */}
-                <div className="mt-3.5 bg-[#18181A] border border-[#26262B] rounded-2xl p-3.5 text-xs text-[#A1A1AA] space-y-1.5">
-                  <div className="flex items-center gap-1.5 text-white font-medium text-xs">
-                    <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
+                <div className="mt-3 bg-[#18181A] border border-[#26262B] rounded-xl p-3 text-xs text-[#A1A1AA] space-y-1">
+                  <div className="flex items-center gap-1.5 text-white font-medium text-[11px]">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
                     <span>Multi-Chain Reconciliation Active</span>
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[#8E8E93]">
+                  <p className="text-[10px] sm:text-[11px] leading-relaxed text-[#8E8E93]">
                     • Send only <strong className="text-white">{selectedWallet.symbol}</strong> via the <strong className="text-white">{selectedWallet.network}</strong> network.<br />
                     • Funds are automatically reconciled and credited to your Available Balance.<br />
                     • Minimum transfer: <strong className="text-white">${selectedWallet.minDepositUsd} USD</strong> equivalent.
@@ -572,9 +589,9 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
               </div>
 
               {/* Form: Optional TXID & Final Submit Button */}
-              <form onSubmit={handleSubmitDeposit} className="space-y-3.5 pt-3 border-t border-[#1F1F24]">
+              <form onSubmit={handleSubmitDeposit} className="space-y-3 pt-2.5 border-t border-[#1F1F24]">
                 <div>
-                  <label className="text-xs text-[#8E8E93] block mb-1.5 font-medium">
+                  <label className="text-[11px] text-[#8E8E93] block mb-1 font-medium">
                     Transaction Hash / TXID (Optional)
                   </label>
                   <input
@@ -582,18 +599,18 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                     value={txHash}
                     onChange={(e) => setTxHash(e.target.value)}
                     placeholder="Paste transaction hash or TXID after transfer"
-                    className="w-full bg-[#101012] border border-[#222226] focus:border-white rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-[#52525B] focus:outline-none font-mono transition"
+                    className="w-full bg-[#101012] border border-[#222226] focus:border-white rounded-xl px-3 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none font-mono transition"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={isSubmitting || depositAmount < selectedWallet.minDepositUsd}
-                  className="w-full bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-3.5 px-4 rounded-xl text-sm transition shadow-sm active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-3 px-4 rounded-xl text-xs sm:text-sm transition shadow-sm active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                       <span>Recording Deposit...</span>
                     </>
                   ) : (
@@ -607,27 +624,27 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
               {/* Success Notification Banner */}
               {submissionSuccess && (
-                <div className="bg-[#142318] border border-[#234A31] rounded-2xl p-4 animate-in fade-in zoom-in-95 duration-200">
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="w-5 h-5 text-[#4ADE80] shrink-0 mt-0.5" />
+                <div className="bg-[#142318] border border-[#234A31] rounded-2xl p-3.5 animate-in fade-in zoom-in-95 duration-200">
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-[#4ADE80] shrink-0 mt-0.5" />
                     <div className="flex-1">
-                      <h4 className="text-sm font-semibold text-white">Deposit Inbound Registered!</h4>
-                      <p className="text-xs text-[#86EFAC] mt-0.5 font-mono">
+                      <h4 className="text-xs sm:text-sm font-semibold text-white">Deposit Inbound Registered!</h4>
+                      <p className="text-[11px] text-[#86EFAC] mt-0.5 font-mono">
                         Reference: <strong>{submissionSuccess.reference}</strong>
                       </p>
-                      <p className="text-[11px] text-[#A1A1AA] mt-1">
-                        ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} deposit has been credited to your portfolio balance.
+                      <p className="text-[10px] text-[#A1A1AA] mt-1">
+                        ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} deposit has been credited to your available balance.
                       </p>
                       
-                      <div className="mt-3 flex items-center gap-2">
+                      <div className="mt-2.5 flex items-center gap-2">
                         {setActiveTab && (
                           <button
                             type="button"
                             onClick={() => setActiveTab('plans')}
-                            className="bg-[#234A31] hover:bg-[#2F5E3E] text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1"
+                            className="bg-[#234A31] hover:bg-[#2F5E3E] text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1"
                           >
                             <span>Explore 5% Daily Plans</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
+                            <ArrowRight className="w-3 h-3" />
                           </button>
                         )}
                         <button
@@ -635,8 +652,11 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                           onClick={() => {
                             setStep('configure');
                             setSubmissionSuccess(null);
+                            if (scrollContainerRef.current) {
+                              scrollContainerRef.current.scrollTop = 0;
+                            }
                           }}
-                          className="text-xs text-[#86EFAC] hover:text-white px-2 py-1 transition cursor-pointer"
+                          className="text-[11px] text-[#86EFAC] hover:text-white px-2 py-1 transition cursor-pointer"
                         >
                           Make Another Deposit
                         </button>

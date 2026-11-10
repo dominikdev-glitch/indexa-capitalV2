@@ -47,7 +47,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
       allow update: if isAdmin() || (
         isOwner(userId) && 
-        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'kycStatus', 'updatedAt'])
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'kycStatus', 'updatedAt', 'avatar'])
       );
       allow delete: if isAdmin();
     }

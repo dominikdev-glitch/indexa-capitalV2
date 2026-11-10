@@ -11,7 +11,8 @@
         "role": { "type": "string", "enum": ["investor", "admin"] },
         "accountStatus": { "type": "string", "enum": ["active", "suspended", "pending"] },
         "kycStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "avatar": { "type": "string", "maxLength": 50 }
       },
       "required": ["uid", "fullName", "email", "role", "accountStatus", "kycStatus", "createdAt"]
     },

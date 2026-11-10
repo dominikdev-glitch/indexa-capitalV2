@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Zap,
-  Sparkles,
   Lock,
   Layers,
   Calculator,
@@ -138,10 +137,10 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col justify-between overflow-hidden gap-2.5 sm:gap-3 animate-in fade-in duration-200">
+    <div className="w-full flex flex-col gap-3.5 sm:gap-4 animate-in fade-in duration-150">
       {/* Header and Brand Overview */}
-      <div className="bg-[#141416] border border-[#242428] rounded-lg p-3 sm:p-4 shrink-0">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+      <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl shrink-0">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
           <div>
             <div className="flex items-center gap-2">
               <img
@@ -150,33 +149,33 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
                 className="w-5 h-5 rounded object-cover border border-[#2E2E34] shrink-0"
                 referrerPolicy="no-referrer"
               />
-              <h1 className="text-base sm:text-lg font-bold text-white tracking-tight ">
+              <h1 className="text-base sm:text-lg font-serif font-normal text-white tracking-tight">
                 Indexa Capital Investment Plans
               </h1>
-              <span className="text-xs  text-[#EAEAEA] bg-[#222226] border border-[#2E2E34] px-2 py-0.5 rounded">
-                Indexacapitaltrades.com
+              <span className="text-[10px] text-[#4ADE80] bg-[#18261E] border border-[#234A31] px-2 py-0.5 rounded-full font-semibold">
+                5% Daily ROI
               </span>
             </div>
-            <p className="text-[11px] text-[#8E8E93]  mt-0.5">
-              4 fixed-term investment plans featuring guaranteed 5% daily profits across 10, 20, 30, and 40-day cycles.
+            <p className="text-xs text-[#8E8E93] mt-0.5">
+              Fixed-term investment plans featuring automated 5% daily returns across 10, 20, 30, and 40-day cycles.
             </p>
           </div>
 
-            <div className="flex items-center gap-2 text-xs bg-[#101012] border border-[#242428] px-3 py-1.5 rounded-xl">
+          <div className="flex items-center gap-2 text-xs bg-[#101012] border border-[#242428] px-3.5 py-2 rounded-2xl self-start md:self-auto">
             <span className="text-[#8E8E93]">Available Funds:</span>
-            <span className="font-bold text-[#EAEAEA] text-sm tabular-nums">
+            <span className="font-bold text-white text-sm tabular-nums">
               ${availableBal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
             </span>
           </div>
         </div>
 
         {/* Plan Category Filter */}
-        <div className="flex items-center gap-2 mt-2.5 pt-2.5 border-t border-[#242428]">
+        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-[#1F1F24]">
           <button
             onClick={() => setPlanCategory('all')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               planCategory === 'all'
-                ? 'bg-[#EAEAEA] text-[#111113] shadow-sm'
+                ? 'bg-white text-[#111113] shadow-sm'
                 : 'bg-[#101012] text-[#8E8E93] hover:text-white border border-[#242428]'
             }`}
           >
@@ -186,7 +185,7 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
             onClick={() => setPlanCategory('daily5')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               planCategory === 'daily5'
-                ? 'bg-[#EAEAEA] text-[#111113] shadow-sm'
+                ? 'bg-white text-[#111113] shadow-sm'
                 : 'bg-[#101012] text-[#8E8E93] hover:text-white border border-[#242428]'
             }`}
           >
@@ -196,7 +195,7 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
             onClick={() => setPlanCategory('quantum')}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
               planCategory === 'quantum'
-                ? 'bg-[#EAEAEA] text-[#111113] shadow-sm'
+                ? 'bg-white text-[#111113] shadow-sm'
                 : 'bg-[#101012] text-[#8E8E93] hover:text-white border border-[#242428]'
             }`}
           >
@@ -205,8 +204,8 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
         </div>
       </div>
 
-      {/* Plans Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 flex-1 min-h-0 overflow-y-auto items-stretch pr-0.5">
+      {/* Plans Grid (Natural full height) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
         {plans
           .filter((p) => {
             if (planCategory === 'quantum') return p.planId.includes('quantum');

@@ -11,17 +11,15 @@ import {
   TrendingUp,
   ArrowUpRight,
   ArrowDownLeft,
-  Bot,
-  Cpu,
   Layers,
   Activity,
-  Sparkles,
   Lock,
 } from 'lucide-react';
 import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { Investment } from '../types/index.ts';
+import { UserAvatar } from './AvatarIcons.tsx';
 
 interface DashboardViewProps {
   onOpenDeposit: () => void;
@@ -81,39 +79,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   return (
-    <div className="h-full flex flex-col justify-between overflow-y-auto gap-4 animate-in fade-in duration-200 pb-3 pr-1 text-[#F4F4F5]">
-      <div className="w-full max-w-7xl mx-auto flex flex-col gap-4 flex-1 min-h-0 justify-between">
-        
-        {/* TOP SECTION: Portfolio Value & Positive Yield Status (NO minus balance) */}
-        <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-7 shadow-xl">
+    <div className="w-full max-w-5xl mx-auto flex flex-col gap-3.5 sm:gap-4 animate-in fade-in duration-150 text-[#F4F4F5]">
+        {/* TOP SECTION: Portfolio Value & Available Balance */}
+        <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2 mb-1.5">
-                <span className="text-xs sm:text-sm font-medium text-[#8E8E93] tracking-wider uppercase">
-                  Balance
+              {/* Top Greeting with User Avatar */}
+              <div className="flex items-center gap-2.5 mb-1.5">
+                <UserAvatar avatarId={userProfile?.avatar} size="sm" />
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs sm:text-sm text-[#8E8E93] font-normal">Hi,</span>
+                  <span className="text-xs sm:text-sm text-white font-medium capitalize">
+                    {userProfile?.fullName || (userProfile?.email ? userProfile.email.split('@')[0] : 'Investor')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 mb-1">
+                <span className="text-[11px] sm:text-xs font-medium text-[#8E8E93] tracking-wider uppercase">
+                  Available Balance
                 </span>
                 <button
                   onClick={() => setShowBalance(!showBalance)}
                   className="text-[#71717A] hover:text-white transition p-0.5 cursor-pointer"
                   title={showBalance ? 'Hide balance' : 'Show balance'}
                 >
-                  {showBalance ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  {showBalance ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
               </div>
 
-              {/* Classical Luxury Serif Headline */}
-              <h1 className="font-serif text-3xl sm:text-5xl lg:text-6xl font-normal text-white tracking-tight leading-none my-1 break-words sm:break-normal">
+              {/* Classical Luxury Serif Headline - scaled down */}
+              <h1 className="font-serif text-2xl sm:text-4xl lg:text-5xl font-normal text-white tracking-tight leading-none my-1 break-words sm:break-normal">
                 {showBalance ? `$${usdAvailable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '••••••••••••'}
               </h1>
-
-              {/* Positive Yield Badge (No minus balance) */}
-              <div className="flex flex-wrap items-center gap-2 text-sm font-medium mt-2.5">
-                <span className="inline-flex items-center gap-1 text-[#4ADE80] font-semibold bg-[#18261E] border border-[#234A31] px-2.5 py-0.5 rounded-full text-xs">
-                  <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-                  +5.00% Daily Fixed-Term Return
-                </span>
-                <span className="text-[#71717A] text-xs">• Guaranteed Daily Payout</span>
-              </div>
             </div>
 
             {/* Quick Action Pill Buttons */}
@@ -169,6 +167,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </span>
             </div>
           </div>
+        </div>
+
+        {/* Referral & Partnership Banner */}
+        <div
+          onClick={() => setActiveTab('referral')}
+          className="bg-[#141416] hover:bg-[#18181D] border border-[#242428] hover:border-[#38383E] rounded-2xl p-3.5 sm:p-4 shadow-lg cursor-pointer transition flex items-center justify-between gap-3 group"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#1C1C22] border border-[#2E2E34] flex items-center justify-center text-[#4ADE80] shrink-0 group-hover:scale-105 transition-transform">
+              <Users className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs sm:text-sm font-semibold text-white">Referral & Partnership Program</span>
+                <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
+                  10% Direct
+                </span>
+              </div>
+              <span className="text-[11px] text-[#8E8E93] block mt-0.5">
+                Invite investors to earn 10% instant commission credited to your balance
+              </span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#71717A] group-hover:text-white transition-colors shrink-0" />
         </div>
 
         {/* LOWER SECTION: Plans Holds (Single full-width card) */}
@@ -247,7 +269,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-      </div>
     </div>
   );
 };

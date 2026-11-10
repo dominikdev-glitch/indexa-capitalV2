@@ -7,9 +7,7 @@ import {
   Info,
   Check,
   ShieldCheck,
-  Trash2,
   Clock,
-  Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 
@@ -29,24 +27,26 @@ export const NotificationsView: React.FC = () => {
   };
 
   return (
-    <div className="h-full flex flex-col overflow-hidden gap-3 animate-in fade-in duration-200">
+    <div className="h-full flex flex-col overflow-hidden gap-3.5 animate-in fade-in duration-200 max-w-4xl mx-auto w-full text-[#F4F4F5]">
       {/* Top Header */}
-      <div className="bg-[#141416] border border-[#242428] rounded-lg p-3 sm:p-4 shrink-0">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shrink-0 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#EAEAEA]" />
-              <h1 className="text-base sm:text-lg font-bold text-white  tracking-tight">
-                Notifications & System Alerts
+              <span className="p-1 rounded-lg bg-[#1C1C1F] text-white">
+                <Bell className="w-4 h-4" />
+              </span>
+              <h1 className="text-base sm:text-lg font-serif font-normal text-white tracking-tight">
+                Notifications
               </h1>
               {unreadCount > 0 && (
-                <span className="text-[10px]  text-[#EAEAEA] bg-[#222226] border border-[#2E2E34] px-2 py-0.5 rounded font-bold">
+                <span className="text-[10px] text-[#4ADE80] bg-[#18261E] border border-[#234A31] px-2 py-0.5 rounded-full font-semibold">
                   {unreadCount} Unread
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-[#8E8E93]  mt-0.5">
-              Live updates on 5% daily yield distributions, deposit confirmations, and account security.
+            <p className="text-xs text-[#8E8E93] mt-0.5">
+              Updates on 5% daily yields, deposit confirmations, and account activity.
             </p>
           </div>
 
@@ -54,22 +54,22 @@ export const NotificationsView: React.FC = () => {
             {unreadCount > 0 && (
               <button
                 onClick={handleMarkAllRead}
-                className="text-xs  bg-[#101012] hover:bg-[#1C1C1F] text-[#EAEAEA] border border-[#242428] px-3 py-1.5 rounded transition flex items-center gap-1.5"
+                className="text-xs bg-[#101012] hover:bg-[#1C1C1F] text-[#EAEAEA] border border-[#242428] px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 cursor-pointer font-medium"
               >
                 <Check className="w-3.5 h-3.5" />
-                Mark All as Read
+                <span>Mark All Read</span>
               </button>
             )}
           </div>
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center gap-1 bg-[#101012] p-1 rounded border border-[#242428] text-[11px]  mt-3 w-fit">
+        <div className="flex items-center gap-1 bg-[#101012] p-1 rounded-xl border border-[#222226] text-xs mt-3.5 w-fit">
           <button
             onClick={() => setFilter('all')}
-            className={`px-3 py-1 rounded transition ${
+            className={`px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
               filter === 'all'
-                ? 'bg-sky-500/15 text-white border border-[#2E2E34]'
+                ? 'bg-white text-[#111113] shadow-sm font-semibold'
                 : 'text-[#8E8E93] hover:text-white'
             }`}
           >
@@ -77,9 +77,9 @@ export const NotificationsView: React.FC = () => {
           </button>
           <button
             onClick={() => setFilter('unread')}
-            className={`px-3 py-1 rounded transition ${
+            className={`px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
               filter === 'unread'
-                ? 'bg-sky-500/15 text-white border border-[#2E2E34]'
+                ? 'bg-white text-[#111113] shadow-sm font-semibold'
                 : 'text-[#8E8E93] hover:text-white'
             }`}
           >
@@ -89,17 +89,19 @@ export const NotificationsView: React.FC = () => {
       </div>
 
       {/* Bounded Scrollable Notification List */}
-      <div className="flex-1 min-h-0 bg-[#141416] border border-[#242428] rounded-lg flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl flex flex-col overflow-hidden shadow-xl">
         {filtered.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center ">
-            <Bell className="w-8 h-8 text-slate-600 mb-2" />
-            <p className="text-[#D4D4D8] text-xs font-semibold">No Notifications</p>
-            <p className="text-[#71717A] text-[11px] mt-1">
-              You are completely up to date with your investment alerts.
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#1C1C1F] border border-[#2E2E34] flex items-center justify-center mb-3">
+              <Bell className="w-6 h-6 text-[#71717A]" />
+            </div>
+            <p className="text-white text-sm font-serif font-normal">No Notifications</p>
+            <p className="text-[#8E8E93] text-xs mt-1">
+              You are completely up to date with your account activity.
             </p>
           </div>
         ) : (
-          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#242428]">
+          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#1F1F24]">
             {filtered.map((item) => {
               const isProfit = item.type === 'investment' || item.type === 'maturity' || item.title?.includes('5%');
               const isDeposit = item.type === 'deposit';
@@ -110,18 +112,16 @@ export const NotificationsView: React.FC = () => {
                   key={item.id}
                   onClick={() => !item.read && markNotificationAsRead(item.id)}
                   className={`p-3.5 sm:p-4 transition flex items-start gap-3 cursor-pointer ${
-                    !item.read ? 'bg-[#101012]/60 hover:bg-[#242428]/30' : 'hover:bg-[#242428]/20'
+                    !item.read ? 'bg-[#101012]/70 hover:bg-[#1A1A1E]' : 'hover:bg-[#18181C]'
                   }`}
                 >
                   <div
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                      isProfit
-                        ? 'bg-sky-500/15 text-[#EAEAEA] border border-[#2E2E34]'
-                        : isDeposit
-                        ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 border ${
+                      isProfit || isDeposit
+                        ? 'bg-[#18261E] text-[#4ADE80] border-[#234A31]'
                         : isSecurity
-                        ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
-                        : 'bg-purple-500/15 text-purple-400 border border-purple-500/30'
+                        ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                        : 'bg-[#1C1C1F] text-white border-[#2E2E34]'
                     }`}
                   >
                     {isProfit ? (
@@ -136,25 +136,20 @@ export const NotificationsView: React.FC = () => {
                   </div>
 
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <h4 className="text-xs font-bold text-white  truncate">
-                        {item.title}
-                      </h4>
-                      <span className="text-[10px] text-[#71717A]  shrink-0 flex items-center gap-1">
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <h4 className="text-xs font-semibold text-white truncate">{item.title}</h4>
+                      <span className="text-[10px] text-[#71717A] shrink-0 flex items-center gap-1">
                         <Clock className="w-2.5 h-2.5" />
-                        {new Date(item.createdAt).toLocaleTimeString('en-US', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#D4D4D8]  leading-relaxed">
+                    <p className="text-xs text-[#A1A1AA] leading-relaxed">
                       {item.message}
                     </p>
                   </div>
 
                   {!item.read && (
-                    <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0 mt-2" />
+                    <span className="w-2 h-2 rounded-full bg-[#4ADE80] shrink-0 mt-2" />
                   )}
                 </div>
               );

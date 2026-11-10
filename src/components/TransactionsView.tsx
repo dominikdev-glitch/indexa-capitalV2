@@ -89,15 +89,15 @@ export const TransactionsView: React.FC = () => {
   };
 
   return (
-    <div className="h-full flex flex-col overflow-y-auto gap-4 animate-in fade-in duration-200 pb-4 max-w-4xl mx-auto w-full text-[#F4F4F5]">
+    <div className="w-full flex flex-col gap-3.5 sm:gap-4 animate-in fade-in duration-150 max-w-4xl mx-auto text-[#F4F4F5]">
       
       {/* Header Matching Reference Screenshot */}
       <div className="flex flex-col gap-3 pt-1">
         <div>
-          <h1 className="font-serif text-3xl sm:text-4xl font-normal text-white tracking-tight">
+          <h1 className="font-serif text-2xl sm:text-3xl font-normal text-white tracking-tight">
             Activity
           </h1>
-          <p className="text-xs sm:text-sm text-[#8E8E93] mt-1">
+          <p className="text-xs text-[#8E8E93] mt-0.5">
             History of your deposits, 5% daily yields, and account activity
           </p>
         </div>

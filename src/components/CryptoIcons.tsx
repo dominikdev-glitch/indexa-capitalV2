@@ -88,8 +88,18 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({ symbol, className = 'w-7
   }
 };
 
-export const NetworkBadge: React.FC<{ network: string }> = ({ network }) => {
+export const NetworkBadge: React.FC<{ network: string; compact?: boolean }> = ({ network, compact = true }) => {
   let badgeStyle = 'bg-[#222226] text-[#A1A1AA] border-[#2E2E34]';
+  let label = network;
+
+  if (compact) {
+    if (network.includes('TRC20')) label = 'TRC20';
+    else if (network.includes('ERC20')) label = 'ERC20';
+    else if (network.includes('Bitcoin')) label = 'Native';
+    else if (network.includes('Solana')) label = 'SPL';
+    else if (network.includes('Tron')) label = 'TRX';
+    else if (network.includes('Dogecoin')) label = 'DOGE';
+  }
 
   if (network.includes('Tron') || network.includes('TRC20')) {
     badgeStyle = 'bg-[#2B1414] text-[#F87171] border-[#4A1D1D]';
@@ -104,8 +114,8 @@ export const NetworkBadge: React.FC<{ network: string }> = ({ network }) => {
   }
 
   return (
-    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeStyle}`}>
-      {network}
+    <span className={`text-[9px] sm:text-[10px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-md border tracking-wide uppercase ${badgeStyle}`}>
+      {label}
     </span>
   );
 };

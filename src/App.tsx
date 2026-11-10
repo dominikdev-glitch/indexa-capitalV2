@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { Navbar } from './components/Navbar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -14,6 +14,8 @@ import { SupportView } from './components/SupportView.tsx';
 import { AdminView } from './components/AdminView.tsx';
 import { MoreView } from './components/MoreView.tsx';
 import { DepositView } from './components/DepositView.tsx';
+import { WithdrawView } from './components/WithdrawView.tsx';
+import { ReferralView } from './components/ReferralView.tsx';
 import { NotificationsDrawer } from './components/NotificationsDrawer.tsx';
 import { Investment } from './types/index.ts';
 
@@ -28,6 +30,13 @@ function AppContent() {
   const [initialDepositOpen, setInitialDepositOpen] = useState(false);
   const [initialWithdrawOpen, setInitialWithdrawOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   const handleOpenInvest = (planId?: string) => {
     if (planId) setSelectedPlanIdToOpen(planId);
@@ -39,7 +48,7 @@ function AppContent() {
   };
 
   const handleOpenWithdraw = () => {
-    setActiveTab('transactions');
+    setActiveTab('withdraw');
   };
 
   const handleSelectInvestment = (inv: Investment) => {
@@ -51,9 +60,9 @@ function AppContent() {
     return (
       <div className="h-[100dvh] w-full bg-[#0A0A0B] flex items-center justify-center font-sans text-xs text-[#8E8E93]">
         <div className="text-center space-y-3">
-          <div className="w-10 h-10 border-2 border-[#2E2E34] border-t-white rounded-full animate-spin mx-auto" />
-          <p className="font-serif text-white text-lg tracking-normal">Halden</p>
-          <p className="text-[#8E8E93] text-[10px]">Private Wealth & Term Yield</p>
+          <div className="w-9 h-9 border-2 border-[#2E2E34] border-t-white rounded-full animate-spin mx-auto" />
+          <p className="font-serif text-white text-base tracking-normal">Indexa Capital</p>
+          <p className="text-[#8E8E93] text-[10px]">Multi-Chain Wealth & Term Yield</p>
         </div>
       </div>
     );
@@ -73,7 +82,7 @@ function AppContent() {
 
       {/* Main Body with Clean Centered Layout (Matching Reference Screenshot) */}
       <div className="flex-1 min-h-0 flex max-w-7xl w-full mx-auto overflow-hidden relative">
-        <main className="flex-1 min-h-0 min-w-0 overflow-y-auto flex flex-col p-2.5 sm:p-5 pb-28 sm:pb-24 w-full">
+        <main ref={mainRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto flex flex-col px-3 sm:px-6 pt-2 sm:pt-4 pb-16 sm:pb-18 w-full">
           {activeTab === 'dashboard' && (
             <DashboardView
               onOpenDeposit={handleOpenDeposit}
@@ -105,6 +114,13 @@ function AppContent() {
             />
           )}
 
+          {activeTab === 'withdraw' && (
+            <WithdrawView
+              onSuccess={() => setActiveTab('transactions')}
+              setActiveTab={setActiveTab}
+            />
+          )}
+
           {activeTab === 'wallet' && <TransactionsView />}
 
           {activeTab === 'transactions' && <TransactionsView />}
@@ -116,6 +132,10 @@ function AppContent() {
               onOpenSecurity={() => setActiveTab('settings')}
               setActiveTab={setActiveTab}
             />
+          )}
+
+          {activeTab === 'referral' && (
+            <ReferralView setActiveTab={setActiveTab} />
           )}
 
           {activeTab === 'settings' && <SettingsView />}

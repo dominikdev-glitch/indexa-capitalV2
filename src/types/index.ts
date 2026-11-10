@@ -10,6 +10,7 @@ export interface UserProfile {
   accountStatus: AccountStatus;
   kycStatus: KYCStatus;
   createdAt: string;
+  avatar?: string;
   kycSubmittedAt?: string;
   kycNotes?: string;
   investorTier?: 'standard' | 'qualified' | 'institutional';
