@@ -6,7 +6,6 @@ import {
   TrendingUp,
   FileCheck2,
   CheckCircle,
-  Sparkles,
   Zap,
   ArrowRight,
   Layers,
@@ -199,7 +198,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
           <div className="w-12 h-12 rounded-2xl bg-[#1C1C1F] border border-[#2E2E34] flex items-center justify-center mb-3">
             <Layers className="w-6 h-6 text-[#8E8E93]" />
           </div>
-          <h3 className="text-base sm:text-lg font-serif font-normal text-white">No Active Plans Held</h3>
+          <h3 className="text-base sm:text-lg font-semibold text-white">No Active Plans Held</h3>
           <p className="text-xs text-[#8E8E93] mt-1 max-w-sm">
             Choose a fixed-term plan (10, 20, 30, or 40 days) to start receiving 5% daily returns credited directly to your balance.
           </p>

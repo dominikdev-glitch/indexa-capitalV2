@@ -9,7 +9,6 @@ import {
   Check,
   ShieldCheck,
   History,
-  Sparkles,
   Coins,
   QrCode,
   Zap,
@@ -580,7 +579,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 <div className="p-3 bg-blue-950/20 border border-blue-900/40 rounded space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-blue-300 font-semibold text-[11px] flex items-center gap-1">
-                      <Sparkles className="w-3.5 h-3.5" />
+                      <Zap className="w-3.5 h-3.5" />
                       Blockchain Confirmation Simulator
                     </span>
                     <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1 rounded">Dev Engine</span>

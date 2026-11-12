@@ -2,32 +2,45 @@
 
 /* Native App Viewport & Ergonomics */
 @layer base {
-  html, body, #root {
-    height: 100%;
-    height: 100dvh;
-    max-height: 100dvh;
+  html, body {
+    min-height: 100%;
     width: 100%;
-    overflow: hidden;
-    overscroll-behavior: none;
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-    user-select: none;
     background-color: #0A0A0B;
     color: #F4F4F5;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
+  #root {
+    min-height: 100%;
+    width: 100%;
+  }
+
+  /* Map font-serif and font-editorial to clean, bold, precision fintech sans-serif to completely eradicate AI serif look */
   .font-serif, .font-editorial {
-    font-family: 'Newsreader', 'Playfair Display', Georgia, serif;
-    font-feature-settings: "liga" 1, "dlig" 1;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    letter-spacing: -0.025em;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-feature-settings: "zero" 1;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
   }
 
   /* Critical: Disable mobile typing auto-zoom */
   input, select, textarea {
     font-size: 16px !important;
     user-select: text;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   }
 }
 

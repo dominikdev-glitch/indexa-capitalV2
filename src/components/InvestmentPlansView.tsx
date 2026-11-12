@@ -149,7 +149,7 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
                 className="w-5 h-5 rounded object-cover border border-[#2E2E34] shrink-0"
                 referrerPolicy="no-referrer"
               />
-              <h1 className="text-base sm:text-lg font-serif font-normal text-white tracking-tight">
+              <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
                 Indexa Capital Investment Plans
               </h1>
               <span className="text-[10px] text-[#4ADE80] bg-[#18261E] border border-[#234A31] px-2 py-0.5 rounded-full font-semibold">

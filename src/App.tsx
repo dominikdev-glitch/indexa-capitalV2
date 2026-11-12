@@ -16,12 +16,14 @@ import { MoreView } from './components/MoreView.tsx';
 import { DepositView } from './components/DepositView.tsx';
 import { WithdrawView } from './components/WithdrawView.tsx';
 import { ReferralView } from './components/ReferralView.tsx';
+import { AvatarSelectView } from './components/AvatarSelectView.tsx';
+import { LandingView } from './components/LandingView.tsx';
 import { NotificationsDrawer } from './components/NotificationsDrawer.tsx';
 import { Investment } from './types/index.ts';
 
 function AppContent() {
   const { loading, isAdmin } = useAuth();
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const [activeTab, setActiveTab] = useState<string>('landing');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [selectedPlanIdToOpen, setSelectedPlanIdToOpen] = useState<string | null>(null);
   const [selectedInvestmentForContract, setSelectedInvestmentForContract] = useState<Investment | null>(null);
@@ -61,9 +63,22 @@ function AppContent() {
       <div className="h-[100dvh] w-full bg-[#0A0A0B] flex items-center justify-center font-sans text-xs text-[#8E8E93]">
         <div className="text-center space-y-3">
           <div className="w-9 h-9 border-2 border-[#2E2E34] border-t-white rounded-full animate-spin mx-auto" />
-          <p className="font-serif text-white text-base tracking-normal">Indexa Capital</p>
+          <p className="text-white text-base font-bold tracking-tight">Indexa Capital</p>
           <p className="text-[#8E8E93] text-[10px]">Multi-Chain Wealth & Term Yield</p>
         </div>
+      </div>
+    );
+  }
+
+  if (activeTab === 'landing') {
+    return (
+      <div className="min-h-screen w-full bg-[#000000] text-[#F4F4F5] selection:bg-white/20 selection:text-white">
+        <LandingView
+          onEnterApp={() => setActiveTab('dashboard')}
+          onOpenPlans={(planId) => handleOpenInvest(planId)}
+          onOpenDeposit={handleOpenDeposit}
+          onOpenWithdraw={handleOpenWithdraw}
+        />
       </div>
     );
   }
@@ -132,6 +147,10 @@ function AppContent() {
               onOpenSecurity={() => setActiveTab('settings')}
               setActiveTab={setActiveTab}
             />
+          )}
+
+          {(activeTab === 'avatars' || activeTab === 'avatar-select') && (
+            <AvatarSelectView setActiveTab={setActiveTab} />
           )}
 
           {activeTab === 'referral' && (

@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   CheckCircle2,
   Clock,
-  Sparkles,
   Zap,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';

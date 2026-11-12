@@ -30,6 +30,22 @@ export const CryptoIcon: React.FC<CryptoIconProps> = ({ symbol, className = 'w-7
         </svg>
       );
 
+    case 'USDC':
+      return (
+        <svg className={className} width={size} height={size} viewBox="0 0 32 32" fill="none">
+          <circle cx="16" cy="16" r="16" fill="#2775CA" />
+          <path
+            d="M16 6a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16z"
+            fill="white"
+            fillOpacity="0.3"
+          />
+          <path
+            d="M16.8 11.5c-1.8 0-2.8.8-2.8 2.2 0 2.2 3.2 2 3.2 3.6 0 .7-.6 1.1-1.3 1.1-.9 0-1.6-.4-1.8-1.2l-1.5.6c.5 1.4 1.7 2.1 3 2.1v1.2h1.4v-1.2c1.7-.1 2.8-.9 2.8-2.3 0-2.3-3.2-2.1-3.2-3.6 0-.6.5-1 1.2-1 .7 0 1.3.3 1.6.9l1.4-.7c-.4-1.1-1.5-1.7-2.8-1.7v-1.1h-1.4v1.2z"
+            fill="white"
+          />
+        </svg>
+      );
+
     case 'ETH':
       return (
         <svg className={className} width={size} height={size} viewBox="0 0 32 32" fill="none">
@@ -94,6 +110,7 @@ export const NetworkBadge: React.FC<{ network: string; compact?: boolean }> = ({
 
   if (compact) {
     if (network.includes('TRC20')) label = 'TRC20';
+    else if (network.includes('Base')) label = 'Base';
     else if (network.includes('ERC20')) label = 'ERC20';
     else if (network.includes('Bitcoin')) label = 'Native';
     else if (network.includes('Solana')) label = 'SPL';
@@ -103,6 +120,8 @@ export const NetworkBadge: React.FC<{ network: string; compact?: boolean }> = ({
 
   if (network.includes('Tron') || network.includes('TRC20')) {
     badgeStyle = 'bg-[#2B1414] text-[#F87171] border-[#4A1D1D]';
+  } else if (network.includes('Base')) {
+    badgeStyle = 'bg-[#0E1F3D] text-[#60A5FA] border-[#1E3A8A]';
   } else if (network.includes('Ethereum') || network.includes('ERC20')) {
     badgeStyle = 'bg-[#181E30] text-[#93C5FD] border-[#1E293B]';
   } else if (network.includes('Bitcoin')) {

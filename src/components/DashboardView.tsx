@@ -108,8 +108,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </button>
               </div>
 
-              {/* Classical Luxury Serif Headline - scaled down */}
-              <h1 className="font-serif text-2xl sm:text-4xl lg:text-5xl font-normal text-white tracking-tight leading-none my-1 break-words sm:break-normal">
+              {/* Modern High-Precision Portfolio Balance */}
+              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold text-white tracking-tight leading-none my-1.5 tabular-nums break-words sm:break-normal">
                 {showBalance ? `$${usdAvailable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '••••••••••••'}
               </h1>
             </div>
@@ -224,7 +224,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-serif text-base font-semibold text-white">
+                      <span className="text-base font-semibold text-white">
                         {inv.planName}
                       </span>
                       <span className="text-[10px] bg-[#27272B] text-white px-2 py-0.5 rounded-md font-medium">

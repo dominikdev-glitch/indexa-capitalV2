@@ -13,6 +13,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { UserAvatar } from './AvatarIcons.tsx';
 
 interface MoreViewProps {
   setActiveTab: (tab: string) => void;
@@ -97,12 +98,14 @@ export const MoreView: React.FC<MoreViewProps> = ({
       {/* Header Profile Identity Card */}
       <div className="bg-[#141416] border border-[#242428] rounded-3xl p-4 sm:p-5 shrink-0 flex items-center justify-between shadow-xl">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 rounded-2xl bg-[#1C1C1F] border border-[#2E2E34] flex items-center justify-center font-serif text-xl text-white shrink-0 shadow-sm">
-            {userProfile?.fullName?.[0]?.toUpperCase() || userProfile?.email?.[0]?.toUpperCase() || 'U'}
-          </div>
+          <UserAvatar
+            avatarId={userProfile?.avatar}
+            size="lg"
+            className="ring-1 ring-[#2E2E34]"
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="font-serif text-lg sm:text-xl font-normal text-white truncate">
+              <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight truncate">
                 {userProfile?.fullName || 'Account Member'}
               </h2>
               <span className="text-[10px] bg-[#18261E] text-[#4ADE80] border border-[#234A31] px-2 py-0.5 rounded-md font-medium">

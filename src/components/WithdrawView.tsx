@@ -9,7 +9,6 @@ import {
   ArrowRight,
   Copy,
   Check,
-  Sparkles,
   Lock,
   Layers,
   ArrowDownLeft,
@@ -26,6 +25,31 @@ import {
 import { CryptoWalletInfo, WithdrawalRequest } from '../types/index.ts';
 import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
 
+export const WITHDRAWAL_PAYOUT_METHODS: CryptoWalletInfo[] = [
+  {
+    id: 'usdt_trc20',
+    currency: 'USDT',
+    name: 'Tether USDT',
+    symbol: 'USDT',
+    network: 'Tron (TRC20)',
+    address: '',
+    minDepositUsd: 20,
+    confirmationsNeeded: 1,
+    color: '#26A17B',
+  },
+  {
+    id: 'usdc_base',
+    currency: 'USDC',
+    name: 'USD Coin',
+    symbol: 'USDC',
+    network: 'Base Network',
+    address: '',
+    minDepositUsd: 20,
+    confirmationsNeeded: 1,
+    color: '#0052FF',
+  },
+];
+
 interface WithdrawViewProps {
   onSuccess?: () => void;
   setActiveTab?: (tab: string) => void;
@@ -34,7 +58,7 @@ interface WithdrawViewProps {
 export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActiveTab }) => {
   const { wallet, userProfile, refreshWallet } = useAuth();
 
-  const [selectedAsset, setSelectedAsset] = useState<CryptoWalletInfo>(OFFICIAL_CRYPTO_WALLETS[1]); // Default USDT TRC20
+  const [selectedAsset, setSelectedAsset] = useState<CryptoWalletInfo>(WITHDRAWAL_PAYOUT_METHODS[0]);
   const [withdrawAmount, setWithdrawAmount] = useState<number>(100);
   const [destinationAddress, setDestinationAddress] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -159,7 +183,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
               <span className="p-1.5 rounded-xl bg-[#222226] text-white">
                 <ArrowUpRight className="w-4 h-4 text-[#4ADE80]" />
               </span>
-              <h1 className="font-serif text-xl sm:text-2xl font-normal text-white tracking-tight">
+              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                 Withdraw Funds
               </h1>
               <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
@@ -173,7 +197,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
 
           <div className="bg-[#101012] border border-[#222226] p-3 rounded-2xl flex sm:flex-col justify-between items-start sm:items-end gap-1 shrink-0">
             <span className="text-[11px] text-[#8E8E93] font-medium">Available Balance</span>
-            <span className="font-serif text-lg sm:text-2xl text-white font-medium tabular-nums">
+            <span className="text-lg sm:text-2xl text-white font-bold tabular-nums">
               ${availableBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
@@ -191,7 +215,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
             <span className="text-[11px] text-[#4ADE80] uppercase tracking-wider font-semibold block mb-1">
               Withdrawal Authorized
             </span>
-            <h2 className="font-serif text-2xl sm:text-3xl text-white font-normal">
+            <h2 className="text-2xl sm:text-3xl text-white font-bold tracking-tight tabular-nums">
               ${submissionReceipt.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
             </h2>
             <p className="text-xs text-[#8E8E93] mt-1 max-w-md mx-auto">
@@ -248,7 +272,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
         /* Main Withdrawal Form */
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           
-          {/* Card 1: Asset & Network Selector */}
+          {/* Card 1: Asset & Network Selector (USDT TRC20 / Base USDC Only) */}
           <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-lg">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
@@ -256,15 +280,15 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
                   1
                 </span>
                 <h2 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
-                  Select Payout Asset & Network
+                  Select Payout Method
                 </h2>
               </div>
-              <span className="text-[11px] text-[#8E8E93]">6 Blockchains</span>
+              <span className="text-[11px] text-[#4ADE80] font-medium">USDT TRC20 & Base USDC</span>
             </div>
 
-            {/* 2 Networks Per Row on mobile, 3 on tablet/desktop */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {OFFICIAL_CRYPTO_WALLETS.map((w) => {
+            {/* Exactly 2 Payout Networks: USDT TRC20 & Base USDC */}
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+              {WITHDRAWAL_PAYOUT_METHODS.map((w) => {
                 const isSelected = selectedAsset.id === w.id;
                 return (
                   <button
@@ -274,29 +298,29 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
                       setSelectedAsset(w);
                       setErrorMessage(null);
                     }}
-                    className={`relative p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 active:scale-98 ${
+                    className={`relative p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 active:scale-98 ${
                       isSelected
-                        ? 'bg-[#18181D] border-white ring-1 ring-white/60 shadow-lg shadow-black/50'
+                        ? 'bg-[#18181D] border-white ring-2 ring-white/60 shadow-lg shadow-black/50'
                         : 'bg-[#101012] border-[#222226] hover:border-[#38383E] hover:bg-[#141417]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <CryptoIcon symbol={w.symbol} size={28} className="w-7 h-7" />
+                      <CryptoIcon symbol={w.symbol} size={30} className="w-7.5 h-7.5" />
                       <NetworkBadge network={w.network} compact={true} />
                     </div>
 
                     <div>
-                      <span className="text-xs font-bold text-white block">
-                        {w.name.replace(` (${w.currency})`, '')}
+                      <span className="text-xs sm:text-sm font-bold text-white block">
+                        {w.name}
                       </span>
-                      <span className="text-[10px] text-[#8E8E93] block truncate">
+                      <span className="text-[10px] sm:text-[11px] text-[#8E8E93] block truncate mt-0.5">
                         {w.network}
                       </span>
                     </div>
 
                     {isSelected && (
-                      <span className="absolute top-2 right-2 w-3.5 h-3.5 rounded-full bg-white text-black flex items-center justify-center shadow-md">
-                        <Check className="w-2 h-2 stroke-[3]" />
+                      <span className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-white text-black flex items-center justify-center shadow-md">
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
                     )}
                   </button>
@@ -323,7 +347,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
 
             {/* Input Field */}
             <div className="relative mb-3">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-serif text-[#8E8E93]">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-bold text-[#8E8E93]">
                 $
               </span>
               <input
@@ -336,7 +360,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
                   setWithdrawAmount(parseFloat(e.target.value) || 0);
                   setErrorMessage(null);
                 }}
-                className={`w-full bg-[#101012] border rounded-2xl pl-8 pr-20 py-3 text-lg font-serif text-white focus:outline-none transition ${
+                className={`w-full bg-[#101012] border rounded-2xl pl-8 pr-20 py-3 text-lg font-bold tabular-nums text-white focus:outline-none transition ${
                   isInsufficient
                     ? 'border-rose-500/60 focus:border-rose-500'
                     : 'border-[#242428] focus:border-[#4ADE80]'
@@ -436,7 +460,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
             </div>
             <div className="flex justify-between items-center border-t border-[#1C1C1F] pt-2 text-white font-semibold">
               <span>Total Dispatched:</span>
-              <span className="text-base font-serif text-[#4ADE80]">${withdrawAmount.toFixed(2)} USD</span>
+              <span className="text-base font-bold text-[#4ADE80] tabular-nums">${withdrawAmount.toFixed(2)} USD</span>
             </div>
           </div>
 

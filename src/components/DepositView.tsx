@@ -202,7 +202,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   <span className="p-1 rounded-xl bg-[#222226] text-white">
                     <ArrowDownLeft className="w-3.5 h-3.5" />
                   </span>
-                  <h1 className="font-serif text-xl sm:text-2xl font-normal text-white tracking-tight">
+                  <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                     Deposit Funds
                   </h1>
                   <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
@@ -216,7 +216,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
               <div className="bg-[#101012] border border-[#222226] p-3 rounded-2xl flex sm:flex-col justify-between items-start sm:items-end gap-1 shrink-0">
                 <span className="text-[11px] text-[#8E8E93] font-medium">Available Balance</span>
-                <span className="font-serif text-lg sm:text-xl text-white font-medium tabular-nums">
+                <span className="text-lg sm:text-xl text-white font-bold tabular-nums">
                   ${availableBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
@@ -241,7 +241,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
             {/* Amount Input with Currency conversion */}
             <div className="relative mb-3">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-serif text-[#8E8E93]">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-lg font-bold text-[#8E8E93]">
                 $
               </span>
               <input
@@ -251,7 +251,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                 value={depositAmount || ''}
                 onChange={(e) => setDepositAmount(parseFloat(e.target.value) || 0)}
                 placeholder="Enter amount in USD"
-                className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded-xl py-3 pl-9 pr-32 text-white font-serif text-xl sm:text-2xl placeholder-[#52525B] focus:outline-none transition tabular-nums"
+                className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded-xl py-3 pl-9 pr-32 text-white font-bold text-xl sm:text-2xl placeholder-[#52525B] focus:outline-none transition tabular-nums"
               />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-[#A1A1AA] bg-[#1E1E22] px-2.5 py-1 rounded-lg border border-[#2A2A30]">
                 ≈ {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
@@ -489,7 +489,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   Amount to Send
                 </span>
                 <div className="flex items-baseline gap-2">
-                  <h2 className="font-serif text-2xl sm:text-3xl font-normal text-white tabular-nums">
+                  <h2 className="text-2xl sm:text-3xl font-bold text-white tabular-nums">
                     {getCryptoEstimate(depositAmount, selectedWallet.symbol)} {selectedWallet.symbol}
                   </h2>
                   <span className="text-xs sm:text-sm text-[#8E8E93] font-medium">

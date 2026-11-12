@@ -36,7 +36,7 @@ export const NotificationsView: React.FC = () => {
               <span className="p-1 rounded-lg bg-[#1C1C1F] text-white">
                 <Bell className="w-4 h-4" />
               </span>
-              <h1 className="text-base sm:text-lg font-serif font-normal text-white tracking-tight">
+              <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
                 Notifications
               </h1>
               {unreadCount > 0 && (
@@ -95,7 +95,7 @@ export const NotificationsView: React.FC = () => {
             <div className="w-12 h-12 rounded-2xl bg-[#1C1C1F] border border-[#2E2E34] flex items-center justify-center mb-3">
               <Bell className="w-6 h-6 text-[#71717A]" />
             </div>
-            <p className="text-white text-sm font-serif font-normal">No Notifications</p>
+            <p className="text-white text-sm font-semibold">No Notifications</p>
             <p className="text-[#8E8E93] text-xs mt-1">
               You are completely up to date with your account activity.
             </p>

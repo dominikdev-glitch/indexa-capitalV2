@@ -94,7 +94,7 @@ export const TransactionsView: React.FC = () => {
       {/* Header Matching Reference Screenshot */}
       <div className="flex flex-col gap-3 pt-1">
         <div>
-          <h1 className="font-serif text-2xl sm:text-3xl font-normal text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
             Activity
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
@@ -154,7 +154,7 @@ export const TransactionsView: React.FC = () => {
             <div className="w-12 h-12 rounded-2xl bg-[#1C1C1F] border border-[#2E2E34] flex items-center justify-center mx-auto mb-3">
               <History className="w-6 h-6 text-[#8E8E93]" />
             </div>
-            <h3 className="text-base font-serif font-normal text-white">No Activity Recorded Yet</h3>
+            <h3 className="text-base font-semibold text-white">No Activity Recorded Yet</h3>
             <p className="text-xs text-[#8E8E93] mt-1 max-w-xs mx-auto">
               Your deposits, 5% daily yields, and withdrawals will appear here automatically.
             </p>
@@ -239,7 +239,7 @@ export const TransactionsView: React.FC = () => {
                 )}
               </div>
 
-              <h2 className="text-xl sm:text-2xl font-serif font-normal text-white">
+              <h2 className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight">
                 {selectedTx.type === 'deposit' || selectedTx.type === 'daily_roi_payout' ? '+' : '-'}
                 ${selectedTx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </h2>

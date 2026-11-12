@@ -12,7 +12,6 @@ import {
   DollarSign,
   Award,
   Layers,
-  Sparkles,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -74,7 +73,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
               <span className="p-1.5 rounded-xl bg-[#222226] text-white">
                 <Users className="w-4 h-4 text-[#4ADE80]" />
               </span>
-              <h1 className="font-serif text-xl sm:text-2xl font-normal text-white tracking-tight">
+              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                 Referral & Partnership
               </h1>
               <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
@@ -88,7 +87,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
 
           <div className="bg-[#101012] border border-[#222226] p-3 rounded-2xl flex sm:flex-col justify-between items-start sm:items-end gap-1 shrink-0">
             <span className="text-[11px] text-[#8E8E93] font-medium">Available Balance</span>
-            <span className="font-serif text-lg sm:text-2xl text-white font-medium tabular-nums">
+            <span className="text-lg sm:text-2xl text-white font-bold tabular-nums">
               ${(wallet?.availableBalance ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
           </div>
@@ -180,7 +179,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Total Commission</span>
-          <span className="font-serif text-lg sm:text-2xl text-[#4ADE80] font-normal tabular-nums mt-1 block">
+          <span className="text-lg sm:text-2xl text-[#4ADE80] font-bold tabular-nums mt-1 block">
             $0.00
           </span>
           <span className="text-[10px] text-[#71717A] mt-0.5 block">Lifetime referral payout</span>
@@ -188,7 +187,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Direct Partners</span>
-          <span className="font-serif text-lg sm:text-2xl text-white font-normal tabular-nums mt-1 block">
+          <span className="text-lg sm:text-2xl text-white font-bold tabular-nums mt-1 block">
             0
           </span>
           <span className="text-[10px] text-[#71717A] mt-0.5 block">Registered members</span>
@@ -196,7 +195,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Active Allocations</span>
-          <span className="font-serif text-lg sm:text-2xl text-white font-normal tabular-nums mt-1 block">
+          <span className="text-lg sm:text-2xl text-white font-bold tabular-nums mt-1 block">
             0
           </span>
           <span className="text-[10px] text-[#71717A] mt-0.5 block">Active contract holders</span>
@@ -204,7 +203,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Commission Rate</span>
-          <span className="font-serif text-lg sm:text-2xl text-white font-normal tabular-nums mt-1 block">
+          <span className="text-lg sm:text-2xl text-white font-bold tabular-nums mt-1 block">
             10.00%
           </span>
           <span className="text-[10px] text-[#4ADE80] mt-0.5 block">Instant balance credit</span>

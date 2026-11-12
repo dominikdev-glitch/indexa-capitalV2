@@ -15,8 +15,10 @@ import {
   ArrowUpRight,
   Layers,
   Users,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { UserAvatar } from './AvatarIcons.tsx';
 
 interface SidebarProps {
   activeTab: string;
@@ -96,6 +98,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onClo
       label: 'Help & Knowledge',
       icon: HelpCircle,
       badge: null,
+    },
+    {
+      id: 'landing',
+      label: 'Landing Website',
+      icon: Globe,
+      badge: 'Public',
     },
   ];
 
@@ -239,12 +247,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onClo
         onClick={() => setActiveTab('profile')}
         className="bg-[#141416] hover:bg-[#1A1A1E] border border-[#222226] rounded-2xl p-3 text-xs text-[#8E8E93] shrink-0 mt-3 cursor-pointer transition flex items-center gap-3 shadow-sm"
       >
-        <div className="w-8 h-8 rounded-full bg-[#1C1C1F] border border-[#2E2E34] text-white font-serif text-sm flex items-center justify-center shrink-0">
-          {userProfile?.fullName?.[0]?.toUpperCase() || 'H'}
-        </div>
+        <UserAvatar
+          avatarId={userProfile?.avatar}
+          size="sm"
+          className="shrink-0 ring-1 ring-[#2E2E34]"
+        />
         <div className="min-w-0 flex-1">
           <div className="text-white font-medium truncate">
-            {userProfile?.fullName || 'Alexander Vance'}
+            {userProfile?.fullName || 'Account Member'}
           </div>
           <div className="text-[10px] text-[#71717A] truncate font-medium">
             Tier 1 Institutional
