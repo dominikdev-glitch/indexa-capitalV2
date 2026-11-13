@@ -18,19 +18,37 @@ import { WithdrawView } from './components/WithdrawView.tsx';
 import { ReferralView } from './components/ReferralView.tsx';
 import { AvatarSelectView } from './components/AvatarSelectView.tsx';
 import { LandingView } from './components/LandingView.tsx';
+import { PublicPagesView, PublicPageId } from './components/PublicPagesView.tsx';
+import { AuthPage, AuthMode } from './components/AuthPage.tsx';
 import { NotificationsDrawer } from './components/NotificationsDrawer.tsx';
 import { Investment } from './types/index.ts';
+import { extractReferralCodeFromUrl, savePendingReferralCode } from './utils/referral.ts';
 
 function AppContent() {
-  const { loading, isAdmin } = useAuth();
-  const [activeTab, setActiveTab] = useState<string>('landing');
+  const { loading, firebaseUser } = useAuth();
+  const [initialUrlRef] = useState<string>(() => {
+    const urlCode = extractReferralCodeFromUrl();
+    if (urlCode) {
+      savePendingReferralCode(urlCode);
+    }
+    return urlCode;
+  });
+
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname === '/auth') {
+      return 'auth';
+    }
+    if (initialUrlRef) {
+      return 'auth';
+    }
+    return 'landing';
+  });
+  const [authMode, setAuthMode] = useState<AuthMode>(() => (initialUrlRef ? 'register' : 'login'));
+  const [postAuthTab, setPostAuthTab] = useState<string>('dashboard');
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [selectedPlanIdToOpen, setSelectedPlanIdToOpen] = useState<string | null>(null);
   const [selectedInvestmentForContract, setSelectedInvestmentForContract] = useState<Investment | null>(null);
 
-  // Quick modals for navbar/dashboard triggers
-  const [initialDepositOpen, setInitialDepositOpen] = useState(false);
-  const [initialWithdrawOpen, setInitialWithdrawOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -38,10 +56,29 @@ function AppContent() {
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
     }
+    window.scrollTo(0, 0);
   }, [activeTab]);
+
+  const handleOpenAuth = (mode: AuthMode = 'login', redirectTab = 'dashboard') => {
+    setPostAuthTab(redirectTab);
+    if (firebaseUser) {
+      setActiveTab(redirectTab);
+      return;
+    }
+    setAuthMode(mode);
+    setActiveTab('auth');
+  };
+
+  const handleEnterApp = () => {
+    handleOpenAuth('login', 'dashboard');
+  };
 
   const handleOpenInvest = (planId?: string) => {
     if (planId) setSelectedPlanIdToOpen(planId);
+    if (!firebaseUser) {
+      handleOpenAuth('login', 'plans');
+      return;
+    }
     setActiveTab('plans');
   };
 
@@ -70,16 +107,64 @@ function AppContent() {
     );
   }
 
+  const publicPages: PublicPageId[] = [
+    'about',
+    'roadmap',
+    'referral-partner',
+    'privacy',
+    'terms',
+  ];
+
   if (activeTab === 'landing') {
     return (
       <div className="min-h-screen w-full bg-[#000000] text-[#F4F4F5] selection:bg-white/20 selection:text-white">
         <LandingView
-          onEnterApp={() => setActiveTab('dashboard')}
+          onEnterApp={handleEnterApp}
           onOpenPlans={(planId) => handleOpenInvest(planId)}
-          onOpenDeposit={handleOpenDeposit}
-          onOpenWithdraw={handleOpenWithdraw}
+          onNavigatePage={(tab) => {
+            if (tab === 'auth') {
+              handleOpenAuth('login', 'dashboard');
+            } else {
+              setActiveTab(tab);
+            }
+          }}
+          onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
         />
       </div>
+    );
+  }
+
+  if (publicPages.includes(activeTab as PublicPageId)) {
+    return (
+      <PublicPagesView
+        page={activeTab as PublicPageId}
+        onNavigatePage={(tab) => {
+          if (tab === 'auth') {
+            handleOpenAuth('login', 'dashboard');
+          } else {
+            setActiveTab(tab);
+          }
+        }}
+        onEnterApp={handleEnterApp}
+        onOpenPlans={(planId) => handleOpenInvest(planId)}
+        onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
+      />
+    );
+  }
+
+  if (activeTab === 'auth' || !firebaseUser) {
+    return (
+      <AuthPage
+        initialMode={authMode}
+        onSuccess={() => setActiveTab(postAuthTab || 'dashboard')}
+        onNavigatePage={(tab) => {
+          if (tab === 'auth') {
+            setActiveTab('auth');
+          } else {
+            setActiveTab(tab);
+          }
+        }}
+      />
     );
   }
 
@@ -169,7 +254,7 @@ function AppContent() {
             />
           )}
 
-          {activeTab === 'admin' && <AdminView />}
+          {activeTab === 'admin' && <AdminView onNavigate={setActiveTab} />}
         </main>
       </div>
 

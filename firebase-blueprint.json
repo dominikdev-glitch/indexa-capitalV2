@@ -9,10 +9,16 @@
         "fullName": { "type": "string", "maxLength": 100 },
         "email": { "type": "string", "maxLength": 150 },
         "role": { "type": "string", "enum": ["investor", "admin"] },
+        "isAdmin": { "type": "boolean" },
         "accountStatus": { "type": "string", "enum": ["active", "suspended", "pending"] },
         "kycStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
         "createdAt": { "type": "string" },
-        "avatar": { "type": "string", "maxLength": 50 }
+        "avatar": { "type": "string", "maxLength": 50 },
+        "referralCode": { "type": "string", "maxLength": 32 },
+        "referredByCode": { "type": "string", "maxLength": 32 },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "referredTier2Uid": { "type": "string", "maxLength": 128 },
+        "referredTier3Uid": { "type": "string", "maxLength": 128 }
       },
       "required": ["uid", "fullName", "email", "role", "accountStatus", "kycStatus", "createdAt"]
     },
@@ -75,12 +81,12 @@
     },
     "Transaction": {
       "title": "Transaction",
-      "description": "Financial deposit, withdrawal, investment debit, or maturity credit",
+      "description": "Financial deposit, withdrawal, investment debit, or maturity/referral credit",
       "type": "object",
       "properties": {
         "transactionId": { "type": "string", "maxLength": 64 },
         "userId": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["deposit", "withdrawal", "investment_lock", "maturity_payout", "fee"] },
+        "type": { "type": "string", "enum": ["deposit", "withdrawal", "investment_lock", "daily_roi_payout", "maturity_payout", "referral_commission", "fee"] },
         "amount": { "type": "number" },
         "currency": { "type": "string", "maxLength": 10 },
         "status": { "type": "string", "enum": ["pending", "completed", "failed", "rejected"] },
@@ -148,6 +154,80 @@
         "assignedAt": { "type": "string" }
       },
       "required": ["uid", "email"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User-scoped financial and security notification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["deposit", "investment", "withdrawal", "maturity", "security", "system"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "title", "message", "type", "read", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "PII-free referral partner code lookup mapping code to owner UID and upline",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "uplineUid": { "type": "string", "maxLength": 128 },
+        "uplineTier2Uid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["code", "ownerUid", "createdAt"]
+    },
+    "Referral": {
+      "title": "Referral",
+      "description": "Tracked multi-tier referral attribution record linking referrer and invited partner",
+      "type": "object",
+      "properties": {
+        "referralId": { "type": "string", "maxLength": 256 },
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "referrerCode": { "type": "string", "maxLength": 32 },
+        "referredUserId": { "type": "string", "maxLength": 128 },
+        "referredPartnerCode": { "type": "string", "maxLength": 32 },
+        "referredName": { "type": "string", "maxLength": 100 },
+        "referredMaskedEmail": { "type": "string", "maxLength": 150 },
+        "tier": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "referralCodeUsed": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["registered", "active"] },
+        "activeAllocationsCount": { "type": "number" },
+        "totalDepositedVolume": { "type": "number" },
+        "totalInvestedVolume": { "type": "number" },
+        "commissionEarned": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["referralId", "referrerUid", "referredUserId", "tier", "commissionRate", "status", "commissionEarned", "createdAt"]
+    },
+    "ReferralCommission": {
+      "title": "ReferralCommission",
+      "description": "Tracked referral commission payout event triggered by deposit or contract activation",
+      "type": "object",
+      "properties": {
+        "commissionId": { "type": "string", "maxLength": 64 },
+        "referrerUid": { "type": "string", "maxLength": 128 },
+        "referredUserId": { "type": "string", "maxLength": 128 },
+        "referredName": { "type": "string", "maxLength": 100 },
+        "tier": { "type": "number" },
+        "ratePercent": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["deposit", "investment"] },
+        "sourceId": { "type": "string", "maxLength": 64 },
+        "sourceAmount": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "credited"] },
+        "createdAt": { "type": "string" },
+        "creditedAt": { "type": "string" }
+      },
+      "required": ["commissionId", "referrerUid", "referredUserId", "tier", "ratePercent", "sourceType", "sourceId", "sourceAmount", "commissionAmount", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -186,6 +266,22 @@
     "/admins/{adminId}": {
       "schema": "Admin",
       "description": "Platform administrators"
+    },
+    "/notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "User financial and security alerts"
+    },
+    "/referralCodes/{code}": {
+      "schema": "ReferralCode",
+      "description": "Referral code directory mapping codes to owner UIDs"
+    },
+    "/referrals/{referralId}": {
+      "schema": "Referral",
+      "description": "Multi-tier partner attribution and volume records"
+    },
+    "/referralCommissions/{commissionId}": {
+      "schema": "ReferralCommission",
+      "description": "Referral commission events and payouts"
     }
   }
 }

@@ -27,27 +27,44 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Admin status driven by Firestore user document (`isAdmin` / `isadmin` / `role`) or `/admins/{uid}`
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'ogchisom1@gmail.com'
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true ||
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isadmin', false) == true ||
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'investor') == 'admin'
+          )
+        )
       );
     }
 
     // Admins Collection
     match /admins/{adminId} {
-      allow read: if isSignedIn();
+      allow get: if isOwner(adminId) || isAdmin();
+      allow list: if isAdmin();
       allow write: if isAdmin();
     }
 
-    // Users Collection
+    // Users Collection (Privilege-Escalation Guarded)
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
-      allow create: if isSignedIn() && request.auth.uid == userId && isValidId(userId);
+      allow create: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          !('isAdmin' in incoming() && incoming().isAdmin == true) &&
+          !('isadmin' in incoming() && incoming().isadmin == true) &&
+          incoming().get('role', 'investor') == 'investor'
+        )
+      );
       allow update: if isAdmin() || (
-        isOwner(userId) && 
-        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'kycStatus', 'updatedAt', 'avatar'])
+        isOwner(userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'kycStatus', 'updatedAt', 'avatar', 'referralCode', 'referredByCode', 'referredByUid', 'referredTier2Uid', 'referredTier3Uid']) &&
+        (!('referralCode' in incoming().diff(existing()).affectedKeys()) || existing().get('referralCode', '') == '') &&
+        (!('referredByUid' in incoming().diff(existing()).affectedKeys()) || (existing().get('referredByUid', '') == '' && incoming().get('referredByUid', '') != userId))
       );
       allow delete: if isAdmin();
     }
@@ -56,9 +73,9 @@ service cloud.firestore {
     match /wallets/{walletId} {
       allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && incoming().userId == request.auth.uid;
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
       allow update: if isSignedIn() && (
-        isAdmin() || 
+        isAdmin() ||
         (resource.data.userId == request.auth.uid && incoming().userId == request.auth.uid)
       );
       allow delete: if isAdmin();
@@ -76,7 +93,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
       allow update: if isSignedIn() && (
-        isAdmin() || 
+        isAdmin() ||
         (resource.data.userId == request.auth.uid && incoming().userId == request.auth.uid)
       );
       allow delete: if isAdmin();
@@ -88,7 +105,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
       allow update: if isAdmin();
-      allow delete: if false; // Transactions are strictly non-deletable
+      allow delete: if false;
     }
 
     // Ledger Entries Collection - Double-entry Immutable Ledger
@@ -96,7 +113,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && (resource.data.accountId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.accountId == request.auth.uid || isAdmin());
       allow create: if isSignedIn();
-      allow update, delete: if false; // Ledger is strictly immutable
+      allow update, delete: if false;
     }
 
     // Withdrawal Requests Collection
@@ -108,11 +125,90 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Notifications Collection
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (resource.data.userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Referral Codes Directory (PII-free lookup by exact code)
+    match /referralCodes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(code) && (
+        isAdmin() ||
+        (incoming().ownerUid == request.auth.uid && incoming().code == code)
+      );
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Tracked Referrals Collection
+    match /referrals/{referralId} {
+      allow get: if isSignedIn() && isValidId(referralId) && (
+        resource.data.referrerUid == request.auth.uid ||
+        resource.data.referredUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.referrerUid == request.auth.uid ||
+        resource.data.referredUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(referralId) && (
+        isAdmin() ||
+        (
+          incoming().referredUserId == request.auth.uid &&
+          incoming().referrerUid != request.auth.uid &&
+          incoming().commissionEarned == 0
+        )
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        isValidId(referralId) &&
+        resource.data.referredUserId == request.auth.uid &&
+        incoming().referrerUid == existing().referrerUid &&
+        incoming().referredUserId == existing().referredUserId &&
+        incoming().commissionEarned == existing().commissionEarned &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeAllocationsCount', 'totalInvestedVolume', 'updatedAt'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Tracked Referral Commissions Collection
+    match /referralCommissions/{commissionId} {
+      allow get: if isSignedIn() && isValidId(commissionId) && (
+        resource.data.referrerUid == request.auth.uid ||
+        resource.data.referredUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.referrerUid == request.auth.uid ||
+        resource.data.referredUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(commissionId) && (
+        isAdmin() ||
+        (
+          incoming().referredUserId == request.auth.uid &&
+          incoming().referrerUid != request.auth.uid &&
+          incoming().status == 'pending'
+        )
+      );
+      allow update, delete: if isAdmin();
+    }
+
     // Audit Logs Collection - Immutable Trail
     match /auditLogs/{logId} {
       allow get, list: if isAdmin();
       allow create: if isSignedIn();
-      allow update, delete: if false; // Audit logs cannot be modified or deleted
+      allow update, delete: if false;
     }
   }
 }

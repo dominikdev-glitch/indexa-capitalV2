@@ -69,6 +69,9 @@ export const TransactionsView: React.FC = () => {
     if (tx.type === 'maturity_payout') {
       return 'Plan Maturity Payout';
     }
+    if (tx.type === 'referral_commission') {
+      return 'Partner Commission';
+    }
     if (tx.type === 'withdrawal') {
       return 'Withdrawal';
     }
@@ -162,7 +165,10 @@ export const TransactionsView: React.FC = () => {
         ) : (
           filtered.map((tx) => {
             const isDeposit = tx.type === 'deposit';
-            const isYield = tx.type === 'daily_roi_payout' || tx.type === 'maturity_payout';
+            const isYield =
+              tx.type === 'daily_roi_payout' ||
+              tx.type === 'maturity_payout' ||
+              tx.type === 'referral_commission';
 
             return (
               <div
@@ -225,14 +231,19 @@ export const TransactionsView: React.FC = () => {
             <div className="text-center pb-4 border-b border-[#1F1F24]">
               <div
                 className={`w-12 h-12 rounded-2xl mx-auto mb-3 flex items-center justify-center ${
-                  selectedTx.type === 'deposit' || selectedTx.type === 'daily_roi_payout'
+                  selectedTx.type === 'deposit' ||
+                  selectedTx.type === 'daily_roi_payout' ||
+                  selectedTx.type === 'maturity_payout' ||
+                  selectedTx.type === 'referral_commission'
                     ? 'bg-[#0E2417] text-[#4ADE80] border border-[#173E27]'
                     : 'bg-[#1C1C1F] text-[#A1A1AA] border border-[#2E2E34]'
                 }`}
               >
                 {selectedTx.type === 'deposit' ? (
                   <ArrowDownLeft className="w-6 h-6 text-[#4ADE80]" />
-                ) : selectedTx.type === 'daily_roi_payout' ? (
+                ) : selectedTx.type === 'daily_roi_payout' ||
+                  selectedTx.type === 'maturity_payout' ||
+                  selectedTx.type === 'referral_commission' ? (
                   <TrendingUp className="w-6 h-6 text-[#4ADE80]" />
                 ) : (
                   <ArrowUpRight className="w-6 h-6" />
@@ -240,7 +251,12 @@ export const TransactionsView: React.FC = () => {
               </div>
 
               <h2 className="text-xl sm:text-2xl font-bold text-white tabular-nums tracking-tight">
-                {selectedTx.type === 'deposit' || selectedTx.type === 'daily_roi_payout' ? '+' : '-'}
+                {selectedTx.type === 'deposit' ||
+                selectedTx.type === 'daily_roi_payout' ||
+                selectedTx.type === 'maturity_payout' ||
+                selectedTx.type === 'referral_commission'
+                  ? '+'
+                  : '-'}
                 ${selectedTx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </h2>
               <span className="text-xs text-[#8E8E93] mt-0.5 block">

@@ -7,14 +7,22 @@ export interface UserProfile {
   fullName: string;
   email: string;
   role: UserRole;
+  isAdmin?: boolean;
+  isadmin?: boolean;
   accountStatus: AccountStatus;
   kycStatus: KYCStatus;
   createdAt: string;
+  updatedAt?: string;
   avatar?: string;
   kycSubmittedAt?: string;
   kycNotes?: string;
   investorTier?: 'standard' | 'qualified' | 'institutional';
   companyName?: string;
+  referralCode?: string;
+  referredByCode?: string;
+  referredByUid?: string;
+  referredTier2Uid?: string;
+  referredTier3Uid?: string;
 }
 
 export interface Wallet {
@@ -130,7 +138,14 @@ export interface Investment {
   updatedAt?: string;
 }
 
-export type TransactionType = 'deposit' | 'withdrawal' | 'investment_lock' | 'daily_roi_payout' | 'maturity_payout' | 'fee';
+export type TransactionType =
+  | 'deposit'
+  | 'withdrawal'
+  | 'investment_lock'
+  | 'daily_roi_payout'
+  | 'maturity_payout'
+  | 'referral_commission'
+  | 'fee';
 export type TransactionStatus = 'pending' | 'completed' | 'failed' | 'rejected';
 
 export interface Transaction {
@@ -218,4 +233,49 @@ export interface CryptoWalletInfo {
   minDepositUsd: number;
   confirmationsNeeded: number;
   color: string;
+}
+
+export interface ReferralCodeRecord {
+  code: string;
+  ownerUid: string;
+  uplineUid?: string;
+  uplineTier2Uid?: string;
+  createdAt: string;
+}
+
+export interface ReferralRecord {
+  referralId: string;
+  referrerUid: string;
+  referrerCode: string;
+  referredUserId: string;
+  referredPartnerCode: string;
+  referredName: string;
+  referredMaskedEmail: string;
+  tier: 1 | 2 | 3;
+  commissionRate: number;
+  referralCodeUsed: string;
+  status: 'registered' | 'active';
+  activeAllocationsCount: number;
+  totalDepositedVolume: number;
+  totalInvestedVolume: number;
+  commissionEarned: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReferralCommission {
+  commissionId: string;
+  referrerUid: string;
+  referredUserId: string;
+  referredName: string;
+  tier: 1 | 2 | 3;
+  ratePercent: number;
+  sourceType: 'deposit' | 'investment';
+  sourceId: string;
+  sourceAmount: number;
+  commissionAmount: number;
+  status: 'pending' | 'credited';
+  createdAt: string;
+  creditedAt?: string;
+  creditedBy?: string;
 }

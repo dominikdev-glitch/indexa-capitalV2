@@ -24,7 +24,7 @@ interface MoreViewProps {
 export const MoreView: React.FC<MoreViewProps> = ({
   setActiveTab,
 }) => {
-  const { userProfile, wallet, unreadCount, isAdmin, signInWithDemoUser, logout } = useAuth();
+  const { userProfile, firebaseUser, wallet, unreadCount, isAdmin, logout } = useAuth();
 
   const menuSections = [
     {
@@ -113,7 +113,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
               </span>
             </div>
             <p className="text-xs text-[#8E8E93] truncate mt-0.5">
-              {userProfile?.email || 'Member'}
+              {userProfile?.email || firebaseUser?.email || 'Member'}
             </p>
           </div>
         </div>
@@ -175,42 +175,22 @@ export const MoreView: React.FC<MoreViewProps> = ({
         ))}
       </div>
 
-      {/* Bottom Action Footer: Role Switcher & Sign Out */}
+      {/* Bottom Action Footer: Authenticated Session & Sign Out */}
       <div className="bg-[#141416] border border-[#242428] rounded-3xl p-3.5 shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <span className="text-[11px] text-[#8E8E93] font-medium shrink-0">Demo Mode:</span>
-          <div className="flex items-center gap-1 bg-[#101012] p-1 rounded-xl border border-[#222226]">
-            <button
-              onClick={() => {
-                signInWithDemoUser('investor');
-                setActiveTab('dashboard');
-              }}
-              className={`text-[11px] px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
-                !isAdmin
-                  ? 'bg-white text-[#111113] shadow-sm font-semibold'
-                  : 'text-[#71717A] hover:text-white'
-              }`}
-            >
-              Investor
-            </button>
-            <button
-              onClick={() => {
-                signInWithDemoUser('admin');
-                setActiveTab('admin');
-              }}
-              className={`text-[11px] px-3 py-1 rounded-lg font-medium transition cursor-pointer ${
-                isAdmin
-                  ? 'bg-white text-[#111113] shadow-sm font-semibold'
-                  : 'text-[#71717A] hover:text-white'
-              }`}
-            >
-              Owner / Admin
-            </button>
+        <div className="flex items-center gap-2.5 w-full sm:w-auto min-w-0">
+          <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
+          <div className="min-w-0">
+            <span className="text-xs font-medium text-white block truncate">
+              {firebaseUser?.email || userProfile?.email || 'Authenticated Session'}
+            </span>
+            <span className="text-[10px] text-[#71717A] block">
+              Verified Investor Session
+            </span>
           </div>
           {isAdmin && (
             <button
               onClick={() => setActiveTab('admin')}
-              className="text-[11px] bg-[#1C1C1F] hover:bg-[#27272B] text-white border border-[#2E2E34] px-3 py-1 rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+              className="text-[11px] bg-[#1C1C1F] hover:bg-[#27272B] text-white border border-[#2E2E34] px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 cursor-pointer shrink-0 ml-auto sm:ml-2"
             >
               <SlidersHorizontal className="w-3 h-3" />
               <span>Admin Console</span>
@@ -224,7 +204,7 @@ export const MoreView: React.FC<MoreViewProps> = ({
           className="w-full sm:w-auto text-xs bg-[#1C1C1F] hover:bg-rose-950/30 text-[#F87171] border border-[#2E2E34] hover:border-rose-900/50 px-4 py-2 rounded-xl transition flex items-center justify-center gap-1.5 font-medium cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
-          <span>Sign Out / Switch Session</span>
+          <span>Sign Out</span>
         </button>
       </div>
     </div>

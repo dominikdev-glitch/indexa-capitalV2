@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, Globe } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar } from './AvatarIcons.tsx';
 
@@ -34,18 +34,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           />
         </div>
 
-        {/* Right: Landing View, Notifications Bell & Profile Avatar */}
+        {/* Right: Notifications Bell & Profile Avatar */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('landing')}
-            className="text-[11px] text-[#A1A1AA] hover:text-white bg-[#141416] hover:bg-[#1E1E22] border border-[#242428] px-2.5 sm:px-3 py-1.5 rounded-xl transition font-medium cursor-pointer flex items-center gap-1.5 active:scale-95"
-            title="View Public Landing Page"
-          >
-            <Globe className="w-3.5 h-3.5 text-[#4ADE80]" />
-            <span className="hidden sm:inline">Landing Page</span>
-          </button>
-
           <button
             onClick={() => {
               if (onToggleNotifications) onToggleNotifications();

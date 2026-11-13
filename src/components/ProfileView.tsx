@@ -19,6 +19,7 @@ import {
 import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar, getAvatarById } from './AvatarIcons.tsx';
+import { buildReferralLink, getUserReferralCode } from '../utils/referral.ts';
 
 interface ProfileViewProps {
   onOpenSecurity: () => void;
@@ -28,7 +29,9 @@ interface ProfileViewProps {
 export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setActiveTab }) => {
   const { userProfile, wallet, isAdmin, logout } = useAuth();
   const [copiedId, setCopiedId] = useState(false);
-  const [updatedAvatarNotice, setUpdatedAvatarNotice] = useState<string | null>(null);
+  const [copiedRefLink, setCopiedRefLink] = useState(false);
+  const myReferralCode = getUserReferralCode(userProfile?.uid, userProfile?.referralCode);
+  const myReferralLink = buildReferralLink(myReferralCode);
 
   const handleCopyId = () => {
     if (userProfile?.uid) {
@@ -190,22 +193,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
           <div className="truncate">
             <span className="text-[10px] text-[#71717A] uppercase font-semibold block">Your Partner Link</span>
             <span className="font-mono text-xs text-[#D4D4D8] select-all truncate block">
-              https://indexacapitaltrades.com/ref/{userProfile?.uid?.slice(0, 8).toLowerCase() || 'partner'}
+              {myReferralLink}
             </span>
           </div>
           <button
             type="button"
             onClick={() => {
-              const link = `https://indexacapitaltrades.com/ref/${userProfile?.uid?.slice(0, 8).toLowerCase() || 'partner'}`;
-              navigator.clipboard.writeText(link);
+              navigator.clipboard.writeText(myReferralLink);
               confetti({ particleCount: 35, spread: 50, origin: { y: 0.6 } });
-              setUpdatedAvatarNotice('Referral link copied');
-              setTimeout(() => setUpdatedAvatarNotice(null), 2500);
+              setCopiedRefLink(true);
+              setTimeout(() => setCopiedRefLink(false), 2500);
             }}
             className="text-xs bg-[#1C1C1F] hover:bg-[#27272B] text-white border border-[#2E2E34] px-3 py-1.5 rounded-xl font-medium transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
           >
-            <Copy className="w-3.5 h-3.5" />
-            <span>Copy Link</span>
+            {copiedRefLink ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
+                <span>Link Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Link</span>
+              </>
+            )}
           </button>
         </div>
       </div>

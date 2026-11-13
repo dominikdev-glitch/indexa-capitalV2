@@ -1,34 +1,100 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users,
   Copy,
   Check,
-  Share2,
-  TrendingUp,
-  ShieldCheck,
-  Gift,
-  ArrowRight,
-  ExternalLink,
-  DollarSign,
-  Award,
-  Layers,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { ReferralRecord, ReferralCommission } from '../types/index.ts';
+import { buildReferralLink, getUserReferralCode } from '../utils/referral.ts';
+import { roundCurrency } from '../services/financialEngine.ts';
 
 interface ReferralViewProps {
   setActiveTab?: (tab: string) => void;
 }
 
-export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
+export const ReferralView: React.FC<ReferralViewProps> = () => {
   const { userProfile, wallet } = useAuth();
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [commissions, setCommissions] = useState<ReferralCommission[]>([]);
 
-  const referralCode = userProfile?.uid
-    ? userProfile.uid.slice(0, 8).toUpperCase()
-    : 'INDEXA88';
-  const referralLink = `https://indexacapitaltrades.com/ref/${referralCode.toLowerCase()}`;
+  const currentUid = userProfile?.uid;
+  const referralCode = getUserReferralCode(currentUid, userProfile?.referralCode) || 'PARTNER';
+  const referralLink = buildReferralLink(referralCode);
+
+  useEffect(() => {
+    if (!currentUid || !auth.currentUser) {
+      setReferrals([]);
+      setCommissions([]);
+      return;
+    }
+
+    const refsQ = query(collection(db, 'referrals'), where('referrerUid', '==', currentUid));
+    const unsubRefs = onSnapshot(
+      refsQ,
+      (snap) => {
+        const list: ReferralRecord[] = [];
+        snap.forEach((d) => list.push(d.data() as ReferralRecord));
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setReferrals(list);
+      },
+      (err) => console.warn('Referrals snapshot notice:', err.message)
+    );
+
+    const commsQ = query(
+      collection(db, 'referralCommissions'),
+      where('referrerUid', '==', currentUid)
+    );
+    const unsubComms = onSnapshot(
+      commsQ,
+      (snap) => {
+        const list: ReferralCommission[] = [];
+        snap.forEach((d) => list.push(d.data() as ReferralCommission));
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setCommissions(list);
+      },
+      (err) => console.warn('Referral commissions snapshot notice:', err.message)
+    );
+
+    return () => {
+      unsubRefs();
+      unsubComms();
+    };
+  }, [currentUid]);
+
+  const stats = useMemo(() => {
+    const directPartners = referrals.filter((r) => r.tier === 1).length;
+    const subNetworkPartners = referrals.filter((r) => r.tier > 1).length;
+    const totalCommissionCredited = roundCurrency(
+      referrals.reduce((acc, r) => acc + (r.commissionEarned || 0), 0)
+    );
+    const pendingCommission = roundCurrency(
+      commissions
+        .filter((c) => c.status === 'pending')
+        .reduce((acc, c) => acc + (c.commissionAmount || 0), 0)
+    );
+    const activeAllocations = referrals.reduce(
+      (acc, r) => acc + (r.activeAllocationsCount || 0),
+      0
+    );
+    const activePartnersCount = referrals.filter((r) => r.status === 'active').length;
+
+    return {
+      directPartners,
+      subNetworkPartners,
+      totalCommissionCredited,
+      pendingCommission,
+      activeAllocations,
+      activePartnersCount,
+    };
+  }, [referrals, commissions]);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(referralLink);
@@ -63,8 +129,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
   };
 
   return (
-    <div className="w-full flex flex-col gap-3.5 sm:gap-4 animate-in fade-in duration-150 text-[#F4F4F5] max-w-5xl mx-auto">
-      
+    <div className="w-full flex flex-col gap-3.5 sm:gap-4 animate-in fade-in duration-150 text-[#F4F4F5] max-w-5xl mx-auto pb-8">
       {/* Top Banner: Partnership Header */}
       <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl shrink-0">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -74,14 +139,14 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
                 <Users className="w-4 h-4 text-[#4ADE80]" />
               </span>
               <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                Referral & Partnership
+                Referral &amp; Partnership
               </h1>
               <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
                 10% Direct Commission
               </span>
             </div>
             <p className="text-xs text-[#8E8E93] max-w-xl">
-              Invite colleagues and investors to Indexa Capital. Earn instant 10% commission on every deposit and contract activation made through your referral link.
+              Invite colleagues and investors to Indexa Capital. Earn instant 10% commission on every approved deposit and contract activation made through your referral link.
             </p>
           </div>
 
@@ -98,9 +163,9 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
       <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
-            Your Unique Partner Link & Code
+            Your Unique Partner Link &amp; Code
           </h2>
-          <span className="text-[11px] text-[#8E8E93]">Instant Attribution</span>
+          <span className="text-[11px] text-[#4ADE80]">Live Attribution Active</span>
         </div>
 
         {/* Link Input Row */}
@@ -154,18 +219,21 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-[#71717A] hidden sm:inline">Share on:</span>
             <button
+              type="button"
               onClick={() => handleShare('whatsapp')}
               className="text-[11px] font-medium bg-[#101012] hover:bg-[#18181B] text-[#D4D4D8] hover:text-white border border-[#242428] px-2.5 py-1 rounded-lg transition cursor-pointer"
             >
               WhatsApp
             </button>
             <button
+              type="button"
               onClick={() => handleShare('telegram')}
               className="text-[11px] font-medium bg-[#101012] hover:bg-[#18181B] text-[#D4D4D8] hover:text-white border border-[#242428] px-2.5 py-1 rounded-lg transition cursor-pointer"
             >
               Telegram
             </button>
             <button
+              type="button"
               onClick={() => handleShare('twitter')}
               className="text-[11px] font-medium bg-[#101012] hover:bg-[#18181B] text-[#D4D4D8] hover:text-white border border-[#242428] px-2.5 py-1 rounded-lg transition cursor-pointer"
             >
@@ -175,30 +243,40 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
         </div>
       </div>
 
-      {/* 4 Partnership Performance Stats */}
+      {/* 4 Live Partnership Performance Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Total Commission</span>
           <span className="text-lg sm:text-2xl text-[#4ADE80] font-bold tabular-nums mt-1 block">
-            $0.00
+            ${stats.totalCommissionCredited.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
-          <span className="text-[10px] text-[#71717A] mt-0.5 block">Lifetime referral payout</span>
+          <span className="text-[10px] text-[#71717A] mt-0.5 block">
+            {stats.pendingCommission > 0
+              ? `$${stats.pendingCommission.toLocaleString(undefined, { minimumFractionDigits: 2 })} pending settlement`
+              : 'Lifetime referral payout'}
+          </span>
         </div>
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Direct Partners</span>
           <span className="text-lg sm:text-2xl text-white font-bold tabular-nums mt-1 block">
-            0
+            {stats.directPartners}
           </span>
-          <span className="text-[10px] text-[#71717A] mt-0.5 block">Registered members</span>
+          <span className="text-[10px] text-[#71717A] mt-0.5 block">
+            {stats.subNetworkPartners > 0
+              ? `+${stats.subNetworkPartners} Tier 2/3 sub-affiliates`
+              : 'Registered via your link'}
+          </span>
         </div>
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
           <span className="text-[11px] text-[#8E8E93] block font-medium">Active Allocations</span>
           <span className="text-lg sm:text-2xl text-white font-bold tabular-nums mt-1 block">
-            0
+            {stats.activeAllocations > 0 ? stats.activeAllocations : stats.activePartnersCount}
           </span>
-          <span className="text-[10px] text-[#71717A] mt-0.5 block">Active contract holders</span>
+          <span className="text-[10px] text-[#71717A] mt-0.5 block">
+            {stats.activePartnersCount} funded partner{stats.activePartnersCount === 1 ? '' : 's'}
+          </span>
         </div>
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-3.5 sm:p-4 shadow-md">
@@ -265,7 +343,7 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
       <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
-            Referred Partners
+            Referred Partners ({referrals.length})
           </h3>
           <span className="text-[11px] text-[#8E8E93]">Real-time Network Ledger</span>
         </div>
@@ -274,31 +352,148 @@ export const ReferralView: React.FC<ReferralViewProps> = ({ setActiveTab }) => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-[#222226] text-[#71717A] text-[10px]">
-                <th className="pb-2 font-medium">Partner ID</th>
-                <th className="pb-2 font-medium">Tier</th>
-                <th className="pb-2 font-medium">Total Volume</th>
-                <th className="pb-2 font-medium">Commission (10%)</th>
-                <th className="pb-2 font-medium">Status</th>
-                <th className="pb-2 font-medium">Registered</th>
+                <th className="pb-2 pr-3 font-medium">Partner</th>
+                <th className="pb-2 pr-3 font-medium">Tier</th>
+                <th className="pb-2 pr-3 font-medium">Total Volume</th>
+                <th className="pb-2 pr-3 font-medium">Commission Earned</th>
+                <th className="pb-2 pr-3 font-medium">Status</th>
+                <th className="pb-2 font-medium text-right">Registered</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C1C1F]">
-              <tr>
-                <td colSpan={6} className="py-8 text-center text-[#71717A] text-xs">
-                  <div className="flex flex-col items-center justify-center gap-1.5">
-                    <Users className="w-5 h-5 text-[#3F3F46]" />
-                    <span className="text-white font-medium">No referred partners yet</span>
-                    <span className="text-[11px] text-[#71717A] max-w-sm">
-                      Copy your partner link above and share it with investors to start accumulating 10% instant commissions.
-                    </span>
-                  </div>
-                </td>
-              </tr>
+              {referrals.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-[#71717A] text-xs">
+                    <div className="flex flex-col items-center justify-center gap-1.5">
+                      <Users className="w-5 h-5 text-[#3F3F46]" />
+                      <span className="text-white font-medium">No referred partners yet</span>
+                      <span className="text-[11px] text-[#71717A] max-w-sm">
+                        Copy your partner link above and share it with investors to start tracking signups and accumulating 10% instant commissions.
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                referrals.map((r) => {
+                  const totalVol = roundCurrency((r.totalDepositedVolume || 0) + (r.totalInvestedVolume || 0));
+                  return (
+                    <tr key={r.referralId} className="hover:bg-[#19191D] transition">
+                      <td className="py-3 pr-3 whitespace-nowrap">
+                        <span className="font-semibold text-white block">{r.referredName}</span>
+                        <span className="text-[10px] font-mono text-[#71717A]">
+                          {r.referredPartnerCode} · {r.referredMaskedEmail}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 whitespace-nowrap">
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                            r.tier === 1
+                              ? 'bg-[#18261E] border-[#234A31] text-[#4ADE80]'
+                              : r.tier === 2
+                              ? 'bg-[#1A1A22] border-[#2E2E3A] text-purple-300'
+                              : 'bg-[#221D17] border-[#3E2F20] text-amber-300'
+                          }`}
+                        >
+                          Tier {r.tier} ({r.commissionRate}%)
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3 font-mono tabular-nums text-white whitespace-nowrap">
+                        ${totalVol.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-3 pr-3 font-mono tabular-nums font-semibold text-[#4ADE80] whitespace-nowrap">
+                        +${(r.commissionEarned || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-3 pr-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                            r.status === 'active'
+                              ? 'bg-[#18261E] border-[#234A31] text-[#4ADE80]'
+                              : 'bg-[#1C1C21] border-[#2E2E36] text-[#D4D4D8]'
+                          }`}
+                        >
+                          {r.status === 'active' ? 'Funded / Active' : 'Registered'}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
+                        {new Date(r.createdAt).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
+      {/* Commission Payout Events */}
+      {commissions.length > 0 && (
+        <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-xs sm:text-sm font-semibold text-white tracking-wide">
+              Commission Ledger ({commissions.length})
+            </h3>
+            <span className="text-[11px] text-[#8E8E93]">Deposit &amp; Contract Attribution</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#222226] text-[#71717A] text-[10px]">
+                  <th className="pb-2 pr-3 font-medium">Partner</th>
+                  <th className="pb-2 pr-3 font-medium">Source</th>
+                  <th className="pb-2 pr-3 font-medium">Base Amount</th>
+                  <th className="pb-2 pr-3 font-medium">Commission</th>
+                  <th className="pb-2 pr-3 font-medium">Status</th>
+                  <th className="pb-2 font-medium text-right">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C1C1F]">
+                {commissions.map((c) => (
+                  <tr key={c.commissionId} className="hover:bg-[#19191D] transition">
+                    <td className="py-2.5 pr-3 font-medium text-white whitespace-nowrap">
+                      {c.referredName}
+                    </td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap text-[#A1A1AA] capitalize">
+                      {c.sourceType} · Tier {c.tier} ({c.ratePercent}%)
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono tabular-nums text-[#D4D4D8] whitespace-nowrap">
+                      ${c.sourceAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono tabular-nums font-semibold text-[#4ADE80] whitespace-nowrap">
+                      +${c.commissionAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap">
+                      {c.status === 'credited' ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#4ADE80]">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Credited
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300">
+                          <Clock className="w-3 h-3" />
+                          Pending Review
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
+                      {new Date(c.createdAt).toLocaleDateString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                      })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

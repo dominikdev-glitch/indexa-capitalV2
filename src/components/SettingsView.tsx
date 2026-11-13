@@ -195,7 +195,7 @@ export const SettingsView: React.FC = () => {
           <div className="p-3 bg-[#222226] border border-[#2E2E34] rounded text-[11px] text-white  flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-[#EAEAEA]" />
             <span>
-              All transactions are cryptographically signed and stored on Cloud Firestore.
+              All transactions are cryptographically signed and recorded on the Indexa Capital ledger.
             </span>
           </div>
         </div>

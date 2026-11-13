@@ -5,6 +5,7 @@ import {
   getDocs,
   setDoc,
   updateDoc,
+  deleteDoc,
   query,
   where,
   writeBatch,
@@ -15,6 +16,7 @@ import {
   UserProfile,
   Wallet,
   InvestmentPlan,
+  PlanStatus,
   Investment,
   Transaction,
   LedgerEntry,
@@ -22,7 +24,15 @@ import {
   AuditLog,
   NotificationItem,
   CryptoWalletInfo,
+  ReferralCodeRecord,
+  ReferralRecord,
+  ReferralCommission,
 } from '../types/index.ts';
+import {
+  getUserReferralCode,
+  maskEmail,
+  normalizeReferralCode,
+} from '../utils/referral.ts';
 
 /**
  * Strict currency rounding to prevent IEEE 754 floating point arithmetic leaks
@@ -741,10 +751,65 @@ export async function createInvestmentPosition(params: {
 
   try {
     await batch.commit();
-    return newInvestment;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `investments/${investmentId}`);
   }
+
+  // Track referral investment volume & record pending contract-activation commission for admin/partner visibility
+  try {
+    const userSnap = await getDoc(doc(db, 'users', userId));
+    const userData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+    const refsSnap = await getDocs(
+      query(collection(db, 'referrals'), where('referredUserId', '==', userId))
+    );
+
+    if (!refsSnap.empty || userData?.referredByUid) {
+      const refBatch = writeBatch(db);
+      refsSnap.forEach((rDoc) => {
+        const rData = rDoc.data() as ReferralRecord;
+        refBatch.update(rDoc.ref, {
+          status: 'active',
+          activeAllocationsCount: (rData.activeAllocationsCount || 0) + 1,
+          totalInvestedVolume: roundCurrency((rData.totalInvestedVolume || 0) + roundedAmount),
+          updatedAt: nowIso,
+        });
+      });
+
+      const tiers: Array<{ tier: 1 | 2 | 3; uid?: string; rate: number }> = [
+        { tier: 1, uid: userData?.referredByUid, rate: 10 },
+        { tier: 2, uid: userData?.referredTier2Uid, rate: 3 },
+        { tier: 3, uid: userData?.referredTier3Uid, rate: 2 },
+      ];
+
+      for (const t of tiers) {
+        if (!t.uid || t.uid === userId) continue;
+        const commAmount = roundCurrency(roundedAmount * (t.rate / 100));
+        if (commAmount <= 0) continue;
+        const commissionId = `RCOM-${Date.now()}-T${t.tier}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        const commDoc: ReferralCommission = {
+          commissionId,
+          referrerUid: t.uid,
+          referredUserId: userId,
+          referredName: userData?.fullName || 'Partner Investor',
+          tier: t.tier,
+          ratePercent: t.rate,
+          sourceType: 'investment',
+          sourceId: investmentId,
+          sourceAmount: roundedAmount,
+          commissionAmount: commAmount,
+          status: 'pending',
+          createdAt: nowIso,
+        };
+        refBatch.set(doc(db, 'referralCommissions', commissionId), commDoc);
+      }
+
+      await refBatch.commit();
+    }
+  } catch (refErr) {
+    console.warn('Referral investment tracking notice:', refErr);
+  }
+
+  return newInvestment;
 }
 
 /**
@@ -796,7 +861,11 @@ export async function requestCryptoDeposit(params: {
 /**
  * Settle / Verify Inbound Crypto Deposit Webhook or Admin Approval
  */
-export async function settleDepositWebhook(transactionId: string, txHashOverride?: string): Promise<void> {
+export async function settleDepositWebhook(
+  transactionId: string,
+  txHashOverride?: string,
+  adminActorId?: string
+): Promise<void> {
   const txRef = doc(db, 'transactions', transactionId);
   const snap = await getDoc(txRef);
   if (!snap.exists()) {
@@ -861,7 +930,7 @@ export async function settleDepositWebhook(transactionId: string, txHashOverride
 
   const auditLog: AuditLog = {
     logId: `LOG-${Date.now()}`,
-    actorId: 'BLOCKCHAIN_CUSTODY_NODE',
+    actorId: adminActorId || auth.currentUser?.uid || 'CUSTODY_SETTLEMENT',
     action: 'SETTLE_CRYPTO_DEPOSIT',
     targetId: transactionId,
     timestamp: nowIso,
@@ -889,6 +958,146 @@ export async function settleDepositWebhook(transactionId: string, txHashOverride
   batch.set(doc(db, 'ledgerEntries', ledgerCreditId), creditEntry);
   batch.set(doc(db, 'notifications', notification.id), notification);
   batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+
+  // Instant Multi-Tier Referral Commissions on Approved Deposit (Tier 1: 10%, Tier 2: 3%, Tier 3: 2%)
+  try {
+    const depositorSnap = await getDoc(doc(db, 'users', tx.userId));
+    if (depositorSnap.exists()) {
+      const depositor = depositorSnap.data() as UserProfile;
+      const tiers: Array<{ tier: 1 | 2 | 3; uid?: string; rate: number }> = [
+        { tier: 1, uid: depositor.referredByUid, rate: 10 },
+        { tier: 2, uid: depositor.referredTier2Uid, rate: 3 },
+        { tier: 3, uid: depositor.referredTier3Uid, rate: 2 },
+      ];
+
+      for (const t of tiers) {
+        if (!t.uid || t.uid === tx.userId) continue;
+        const commAmount = roundCurrency(tx.amount * (t.rate / 100));
+        if (commAmount <= 0) continue;
+
+        const refWalletRef = doc(db, 'wallets', t.uid);
+        const refWalletSnap = await getDoc(refWalletRef);
+        const refWallet: Wallet = refWalletSnap.exists()
+          ? (refWalletSnap.data() as Wallet)
+          : {
+              userId: t.uid,
+              currency: 'USD',
+              availableBalance: 0,
+              reservedBalance: 0,
+              totalDeposited: 0,
+              totalWithdrawn: 0,
+              updatedAt: nowIso,
+            };
+
+        const commId = `RCOM-${Date.now()}-T${t.tier}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        const commTxId = `TX-REF-${Date.now()}-T${t.tier}`;
+        const commLedDr = `LED-DR-REF-${Date.now()}-T${t.tier}`;
+        const commLedCr = `LED-CR-REF-${Date.now()}-T${t.tier}`;
+        const commNotifId = `NOTIF-REF-${Date.now()}-T${t.tier}`;
+
+        batch.set(refWalletRef, {
+          ...refWallet,
+          availableBalance: roundCurrency(refWallet.availableBalance + commAmount),
+          updatedAt: nowIso,
+        });
+
+        batch.set(doc(db, 'transactions', commTxId), {
+          transactionId: commTxId,
+          userId: t.uid,
+          type: 'referral_commission',
+          amount: commAmount,
+          currency: 'USD',
+          status: 'completed',
+          reference: commId,
+          description: `Tier ${t.tier} Partner Commission (${t.rate}%) from ${depositor.fullName || 'Partner'} deposit (${tx.reference})`,
+          createdAt: nowIso,
+          completedAt: nowIso,
+        } as Transaction);
+
+        batch.set(doc(db, 'ledgerEntries', commLedDr), {
+          entryId: commLedDr,
+          accountId: 'INDEXA_PARTNER_POOL',
+          transactionId: commTxId,
+          entryType: 'debit',
+          debit: commAmount,
+          credit: 0,
+          currency: 'USD',
+          createdAt: nowIso,
+          memo: `Tier ${t.tier} referral commission payout (${commId})`,
+        } as LedgerEntry);
+
+        batch.set(doc(db, 'ledgerEntries', commLedCr), {
+          entryId: commLedCr,
+          accountId: t.uid,
+          transactionId: commTxId,
+          entryType: 'credit',
+          debit: 0,
+          credit: commAmount,
+          currency: 'USD',
+          createdAt: nowIso,
+          memo: `Tier ${t.tier} partner commission credited (${commId})`,
+        } as LedgerEntry);
+
+        batch.set(doc(db, 'notifications', commNotifId), {
+          id: commNotifId,
+          userId: t.uid,
+          title: `${t.rate}% Partner Commission Credited`,
+          message: `You earned $${commAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} (Tier ${t.tier}) from your referred partner's $${tx.amount.toLocaleString()} deposit.`,
+          type: 'system',
+          read: false,
+          createdAt: nowIso,
+        } as NotificationItem);
+
+        const referralId = `${t.uid}_${tx.userId}`;
+        const referralRef = doc(db, 'referrals', referralId);
+        const referralSnap = await getDoc(referralRef);
+        const existingRef = referralSnap.exists() ? (referralSnap.data() as ReferralRecord) : null;
+
+        batch.set(
+          referralRef,
+          {
+            referralId,
+            referrerUid: t.uid,
+            referrerCode: getUserReferralCode(t.uid),
+            referredUserId: tx.userId,
+            referredPartnerCode: getUserReferralCode(tx.userId, depositor.referralCode),
+            referredName: depositor.fullName || 'Partner Investor',
+            referredMaskedEmail: maskEmail(depositor.email),
+            tier: t.tier,
+            commissionRate: t.rate,
+            referralCodeUsed: depositor.referredByCode || getUserReferralCode(t.uid),
+            status: 'active',
+            activeAllocationsCount: existingRef?.activeAllocationsCount || 0,
+            totalDepositedVolume: roundCurrency((existingRef?.totalDepositedVolume || 0) + tx.amount),
+            totalInvestedVolume: existingRef?.totalInvestedVolume || 0,
+            commissionEarned: roundCurrency((existingRef?.commissionEarned || 0) + commAmount),
+            createdAt: existingRef?.createdAt || nowIso,
+            updatedAt: nowIso,
+          } as ReferralRecord,
+          { merge: true }
+        );
+
+        batch.set(doc(db, 'referralCommissions', commId), {
+          commissionId: commId,
+          referrerUid: t.uid,
+          referredUserId: tx.userId,
+          referredName: depositor.fullName || 'Partner Investor',
+          tier: t.tier,
+          ratePercent: t.rate,
+          sourceType: 'deposit',
+          sourceId: transactionId,
+          sourceAmount: tx.amount,
+          commissionAmount: commAmount,
+          status: 'credited',
+          createdAt: nowIso,
+          creditedAt: nowIso,
+          creditedBy: adminActorId || auth.currentUser?.uid || 'SYSTEM',
+        } as ReferralCommission);
+      }
+    }
+  } catch (refCommErr) {
+    console.warn('Referral deposit commission notice:', refCommErr);
+  }
 
   try {
     await batch.commit();
@@ -1272,16 +1481,28 @@ export async function approveWithdrawal(params: {
     metadata: JSON.stringify({ amount: wd.amount, destination: wd.destination, txHash: payoutTxHash }),
   };
 
+  const matchingTxSnap = await getDocs(
+    query(collection(db, 'transactions'), where('reference', '==', requestId))
+  );
+
   const batch = writeBatch(db);
+  const resolvedTxHash = payoutTxHash || `0x${Math.random().toString(36).substring(2, 14)}`;
   batch.update(wdRef, {
     status: 'approved',
     reviewedAt: nowIso,
     reviewedBy: adminId,
     payoutReference: payoutReference || `PAY-${Date.now()}`,
-    payoutTxHash: payoutTxHash || `0x${Math.random().toString(36).substring(2, 14)}`,
+    payoutTxHash: resolvedTxHash,
+  });
+  matchingTxSnap.forEach((txDoc) => {
+    batch.update(txDoc.ref, {
+      status: 'completed',
+      completedAt: nowIso,
+      txHash: resolvedTxHash,
+    });
   });
   batch.update(walletRef, {
-    totalWithdrawn: roundCurrency(currentWallet.totalWithdrawn + wd.amount),
+    totalWithdrawn: roundCurrency((currentWallet?.totalWithdrawn || 0) + wd.amount),
     updatedAt: nowIso,
   });
   batch.set(doc(db, 'ledgerEntries', ledgerDebitId), debitEntry);
@@ -1339,6 +1560,10 @@ export async function rejectWithdrawal(params: {
     metadata: JSON.stringify({ reason }),
   };
 
+  const matchingTxSnap = await getDocs(
+    query(collection(db, 'transactions'), where('reference', '==', requestId))
+  );
+
   const batch = writeBatch(db);
   batch.update(wdRef, {
     status: 'rejected',
@@ -1346,8 +1571,14 @@ export async function rejectWithdrawal(params: {
     reviewedBy: adminId,
     rejectionReason: reason,
   });
+  matchingTxSnap.forEach((txDoc) => {
+    batch.update(txDoc.ref, {
+      status: 'rejected',
+      description: `Withdrawal Rejected & Refunded: ${reason}`,
+    });
+  });
   batch.update(walletRef, {
-    availableBalance: roundCurrency(currentWallet.availableBalance + wd.amount),
+    availableBalance: roundCurrency((currentWallet?.availableBalance || 0) + wd.amount),
     updatedAt: nowIso,
   });
   batch.set(doc(db, 'notifications', notification.id), notification);
@@ -1357,5 +1588,553 @@ export async function rejectWithdrawal(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `withdrawalRequests/${requestId}`);
+  }
+}
+
+/**
+ * Reject a pending Crypto Deposit (Admin)
+ */
+export async function rejectCryptoDeposit(params: {
+  transactionId: string;
+  adminId: string;
+  reason: string;
+}): Promise<void> {
+  const { transactionId, adminId, reason } = params;
+  const txRef = doc(db, 'transactions', transactionId);
+  const snap = await getDoc(txRef);
+  if (!snap.exists()) {
+    throw new Error('Deposit transaction not found');
+  }
+  const tx = snap.data() as Transaction;
+  if (tx.status !== 'pending') {
+    throw new Error(`Deposit is already ${tx.status}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const notification: NotificationItem = {
+    id: `NOTIF-${Date.now()}`,
+    userId: tx.userId,
+    title: 'Deposit Request Declined',
+    message: `Your deposit request (${tx.reference}) for $${tx.amount.toLocaleString()} was declined. Reason: ${reason}`,
+    type: 'deposit',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  const auditLog: AuditLog = {
+    logId: `LOG-${Date.now()}`,
+    actorId: adminId,
+    action: 'REJECT_CRYPTO_DEPOSIT',
+    targetId: transactionId,
+    timestamp: nowIso,
+    metadata: JSON.stringify({ amount: tx.amount, reference: tx.reference, reason }),
+  };
+
+  const batch = writeBatch(db);
+  batch.update(txRef, {
+    status: 'rejected',
+    proofNote: reason,
+  });
+  batch.set(doc(db, 'notifications', notification.id), notification);
+  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `transactions/${transactionId}`);
+  }
+}
+
+/**
+ * Direct Admin Wallet Balance Credit / Debit Adjustment
+ */
+export async function adjustUserWalletBalance(params: {
+  targetUserId: string;
+  adminId: string;
+  mode: 'credit' | 'debit';
+  amount: number;
+  reason: string;
+}): Promise<void> {
+  const { targetUserId, adminId, mode, amount, reason } = params;
+  const roundedAmount = roundCurrency(amount);
+  if (roundedAmount <= 0) {
+    throw new Error('Adjustment amount must be greater than $0.00');
+  }
+
+  const nowIso = new Date().toISOString();
+  const walletRef = doc(db, 'wallets', targetUserId);
+  const walletSnap = await getDoc(walletRef);
+  const currentWallet: Wallet = walletSnap.exists()
+    ? (walletSnap.data() as Wallet)
+    : {
+        userId: targetUserId,
+        currency: 'USD',
+        availableBalance: 0,
+        reservedBalance: 0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
+        updatedAt: nowIso,
+      };
+
+  if (mode === 'debit' && currentWallet.availableBalance < roundedAmount) {
+    throw new Error(
+      `Cannot debit $${roundedAmount.toLocaleString()} — available balance is $${currentWallet.availableBalance.toLocaleString()}`
+    );
+  }
+
+  const nextBalance =
+    mode === 'credit'
+      ? roundCurrency(currentWallet.availableBalance + roundedAmount)
+      : roundCurrency(currentWallet.availableBalance - roundedAmount);
+
+  const txId = `TX-ADJ-${Date.now()}`;
+  const ledgerDrId = `LED-DR-ADJ-${Date.now()}`;
+  const ledgerCrId = `LED-CR-ADJ-${Date.now()}`;
+  const refCode = `ADM-${Date.now().toString().slice(-6)}`;
+
+  const batch = writeBatch(db);
+  batch.set(walletRef, {
+    ...currentWallet,
+    availableBalance: nextBalance,
+    ...(mode === 'credit'
+      ? { totalDeposited: roundCurrency(currentWallet.totalDeposited + roundedAmount) }
+      : {}),
+    updatedAt: nowIso,
+  });
+
+  batch.set(doc(db, 'transactions', txId), {
+    transactionId: txId,
+    userId: targetUserId,
+    type: mode === 'credit' ? 'deposit' : 'fee',
+    amount: roundedAmount,
+    currency: 'USD',
+    status: 'completed',
+    reference: refCode,
+    description: `${mode === 'credit' ? 'Treasury Credit' : 'Balance Adjustment'}: ${reason}`,
+    createdAt: nowIso,
+    completedAt: nowIso,
+  } as Transaction);
+
+  batch.set(doc(db, 'ledgerEntries', ledgerDrId), {
+    entryId: ledgerDrId,
+    accountId: mode === 'credit' ? 'INDEXA_TREASURY_OPS' : targetUserId,
+    transactionId: txId,
+    entryType: 'debit',
+    debit: roundedAmount,
+    credit: 0,
+    currency: 'USD',
+    createdAt: nowIso,
+    memo: `Admin adjustment (${mode}): ${reason}`,
+  } as LedgerEntry);
+
+  batch.set(doc(db, 'ledgerEntries', ledgerCrId), {
+    entryId: ledgerCrId,
+    accountId: mode === 'credit' ? targetUserId : 'INDEXA_TREASURY_OPS',
+    transactionId: txId,
+    entryType: 'credit',
+    debit: 0,
+    credit: roundedAmount,
+    currency: 'USD',
+    createdAt: nowIso,
+    memo: `Admin adjustment (${mode}): ${reason}`,
+  } as LedgerEntry);
+
+  batch.set(doc(db, 'notifications', `NOTIF-${Date.now()}`), {
+    id: `NOTIF-${Date.now()}`,
+    userId: targetUserId,
+    title: mode === 'credit' ? 'Account Balance Credited' : 'Account Balance Adjusted',
+    message:
+      mode === 'credit'
+        ? `$${roundedAmount.toLocaleString()} has been credited to your available balance. Note: ${reason}`
+        : `$${roundedAmount.toLocaleString()} adjustment applied to your available balance. Note: ${reason}`,
+    type: 'system',
+    read: false,
+    createdAt: nowIso,
+  } as NotificationItem);
+
+  batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+    logId: `LOG-${Date.now()}`,
+    actorId: adminId,
+    action: mode === 'credit' ? 'ADMIN_WALLET_CREDIT' : 'ADMIN_WALLET_DEBIT',
+    targetId: targetUserId,
+    timestamp: nowIso,
+    metadata: JSON.stringify({ amount: roundedAmount, reason, nextBalance }),
+  } as AuditLog);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `wallets/${targetUserId}`);
+  }
+}
+
+/**
+ * Grant or Revoke Firestore `isAdmin` status for a user
+ */
+export async function setUserAdminStatus(params: {
+  targetUserId: string;
+  targetEmail: string;
+  makeAdmin: boolean;
+  actorId: string;
+}): Promise<void> {
+  const { targetUserId, targetEmail, makeAdmin, actorId } = params;
+  const nowIso = new Date().toISOString();
+
+  try {
+    await updateDoc(doc(db, 'users', targetUserId), {
+      isAdmin: makeAdmin,
+      isadmin: makeAdmin,
+      role: makeAdmin ? 'admin' : 'investor',
+      updatedAt: nowIso,
+    });
+
+    const adminRef = doc(db, 'admins', targetUserId);
+    if (makeAdmin) {
+      await setDoc(
+        adminRef,
+        {
+          uid: targetUserId,
+          email: targetEmail,
+          assignedAt: nowIso,
+        },
+        { merge: true }
+      );
+    } else {
+      await deleteDoc(adminRef);
+    }
+
+    await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+      logId: `LOG-${Date.now()}`,
+      actorId,
+      action: makeAdmin ? 'GRANT_ISADMIN' : 'REVOKE_ISADMIN',
+      targetId: targetUserId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({ targetEmail, isAdmin: makeAdmin }),
+    } as AuditLog);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUserId}`);
+  }
+}
+
+/**
+ * Create or Update an Investment Plan in Firestore
+ */
+export async function saveInvestmentPlan(plan: InvestmentPlan, actorId: string): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(doc(db, 'investmentPlans', plan.planId), plan, { merge: true });
+    await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+      logId: `LOG-${Date.now()}`,
+      actorId,
+      action: 'SAVE_INVESTMENT_PLAN',
+      targetId: plan.planId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({ name: plan.name, durationDays: plan.durationDays, status: plan.status }),
+    } as AuditLog);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `investmentPlans/${plan.planId}`);
+  }
+}
+
+export async function updatePlanStatus(
+  planId: string,
+  status: PlanStatus,
+  actorId: string
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'investmentPlans', planId), { status });
+    await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+      logId: `LOG-${Date.now()}`,
+      actorId,
+      action: 'UPDATE_PLAN_STATUS',
+      targetId: planId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({ status }),
+    } as AuditLog);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `investmentPlans/${planId}`);
+  }
+}
+
+/**
+ * Ensure user's own referral code directory document exists in `/referralCodes/{code}`
+ * and optionally resolve & bind a pending referral code on registration.
+ */
+export async function syncUserReferralAttribution(params: {
+  userId: string;
+  fullName: string;
+  email: string;
+  existingProfile?: UserProfile | null;
+  pendingReferralCode?: string | null;
+}): Promise<{
+  myCode: string;
+  referredByCode?: string;
+  referredByUid?: string;
+  referredTier2Uid?: string;
+  referredTier3Uid?: string;
+}> {
+  const { userId, fullName, email, existingProfile, pendingReferralCode } = params;
+  const nowIso = new Date().toISOString();
+  const myCode = getUserReferralCode(userId, existingProfile?.referralCode);
+
+  let referredByCode = existingProfile?.referredByCode;
+  let referredByUid = existingProfile?.referredByUid;
+  let referredTier2Uid = existingProfile?.referredTier2Uid;
+  let referredTier3Uid = existingProfile?.referredTier3Uid;
+
+  const cleanPending = normalizeReferralCode(pendingReferralCode);
+
+  // Bind referral only if not already attributed and a valid non-self referral code was used
+  if (!referredByUid && cleanPending && cleanPending !== myCode) {
+    try {
+      const codeSnap = await getDoc(doc(db, 'referralCodes', cleanPending));
+      if (codeSnap.exists()) {
+        const codeData = codeSnap.data() as ReferralCodeRecord;
+        if (codeData.ownerUid && codeData.ownerUid !== userId) {
+          referredByCode = codeData.code;
+          referredByUid = codeData.ownerUid;
+          if (codeData.uplineUid && codeData.uplineUid !== userId) {
+            referredTier2Uid = codeData.uplineUid;
+          }
+          if (codeData.uplineTier2Uid && codeData.uplineTier2Uid !== userId) {
+            referredTier3Uid = codeData.uplineTier2Uid;
+          }
+
+          const tiers: Array<{ tier: 1 | 2 | 3; uid?: string; rate: number }> = [
+            { tier: 1, uid: referredByUid, rate: 10 },
+            { tier: 2, uid: referredTier2Uid, rate: 3 },
+            { tier: 3, uid: referredTier3Uid, rate: 2 },
+          ];
+
+          const batch = writeBatch(db);
+          for (const t of tiers) {
+            if (!t.uid || t.uid === userId) continue;
+            const referralId = `${t.uid}_${userId}`;
+            const refRecord: ReferralRecord = {
+              referralId,
+              referrerUid: t.uid,
+              referrerCode: t.tier === 1 ? codeData.code : getUserReferralCode(t.uid),
+              referredUserId: userId,
+              referredPartnerCode: myCode,
+              referredName: fullName || 'Partner Investor',
+              referredMaskedEmail: maskEmail(email),
+              tier: t.tier,
+              commissionRate: t.rate,
+              referralCodeUsed: codeData.code,
+              status: 'registered',
+              activeAllocationsCount: 0,
+              totalDepositedVolume: 0,
+              totalInvestedVolume: 0,
+              commissionEarned: 0,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            batch.set(doc(db, 'referrals', referralId), refRecord);
+          }
+
+          batch.set(doc(db, 'auditLogs', `LOG-REF-${Date.now()}`), {
+            logId: `LOG-REF-${Date.now()}`,
+            actorId: userId,
+            action: 'REFERRAL_ATTRIBUTED',
+            targetId: referredByUid,
+            timestamp: nowIso,
+            metadata: JSON.stringify({
+              codeUsed: codeData.code,
+              referredUserId: userId,
+              tier1: referredByUid,
+              tier2: referredTier2Uid || null,
+              tier3: referredTier3Uid || null,
+            }),
+          } as AuditLog);
+
+          await batch.commit();
+        }
+      }
+    } catch (err) {
+      console.warn('Referral binding notice:', err);
+    }
+  }
+
+  // Ensure `/referralCodes/{myCode}` exists (create once; rules restrict update to admins)
+  try {
+    const myCodeRef = doc(db, 'referralCodes', myCode);
+    const myCodeSnap = await getDoc(myCodeRef);
+    if (!myCodeSnap.exists()) {
+      const codeRecord: ReferralCodeRecord = {
+        code: myCode,
+        ownerUid: userId,
+        ...(referredByUid ? { uplineUid: referredByUid } : {}),
+        ...(referredTier2Uid ? { uplineTier2Uid: referredTier2Uid } : {}),
+        createdAt: nowIso,
+      };
+      await setDoc(myCodeRef, codeRecord);
+    }
+  } catch (err) {
+    console.warn('Referral code directory sync notice:', err);
+  }
+
+  // Backfill `users/{userId}` if existing user lacked referralCode or just bound referral
+  if (existingProfile) {
+    const needsCodeUpdate = !existingProfile.referralCode;
+    const needsRefBind = Boolean(referredByUid && !existingProfile.referredByUid);
+    if (needsCodeUpdate || needsRefBind) {
+      try {
+        await updateDoc(doc(db, 'users', userId), {
+          ...(needsCodeUpdate ? { referralCode: myCode } : {}),
+          ...(needsRefBind
+            ? {
+                referredByCode,
+                referredByUid,
+                ...(referredTier2Uid ? { referredTier2Uid } : {}),
+                ...(referredTier3Uid ? { referredTier3Uid } : {}),
+              }
+            : {}),
+          updatedAt: nowIso,
+        });
+      } catch (err) {
+        console.warn('User referral field sync notice:', err);
+      }
+    }
+  }
+
+  return {
+    myCode,
+    referredByCode,
+    referredByUid,
+    referredTier2Uid,
+    referredTier3Uid,
+  };
+}
+
+/**
+ * Approve & credit a pending referral commission event (Admin)
+ */
+export async function approveReferralCommission(params: {
+  commissionId: string;
+  adminId: string;
+}): Promise<void> {
+  const { commissionId, adminId } = params;
+  const commRef = doc(db, 'referralCommissions', commissionId);
+  const commSnap = await getDoc(commRef);
+  if (!commSnap.exists()) {
+    throw new Error('Commission record not found');
+  }
+  const comm = commSnap.data() as ReferralCommission;
+  if (comm.status === 'credited') {
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const walletRef = doc(db, 'wallets', comm.referrerUid);
+  const walletSnap = await getDoc(walletRef);
+  const currentWallet: Wallet = walletSnap.exists()
+    ? (walletSnap.data() as Wallet)
+    : {
+        userId: comm.referrerUid,
+        currency: 'USD',
+        availableBalance: 0,
+        reservedBalance: 0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
+        updatedAt: nowIso,
+      };
+
+  const txId = `TX-REF-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+  const ledDr = `LED-DR-REF-${Date.now()}`;
+  const ledCr = `LED-CR-REF-${Date.now()}`;
+  const notifId = `NOTIF-REF-${Date.now()}`;
+
+  const referralId = `${comm.referrerUid}_${comm.referredUserId}`;
+  const referralRef = doc(db, 'referrals', referralId);
+  const referralSnap = await getDoc(referralRef);
+  const existingRef = referralSnap.exists() ? (referralSnap.data() as ReferralRecord) : null;
+
+  const batch = writeBatch(db);
+  batch.update(commRef, {
+    status: 'credited',
+    creditedAt: nowIso,
+    creditedBy: adminId,
+  });
+
+  batch.set(walletRef, {
+    ...currentWallet,
+    availableBalance: roundCurrency(currentWallet.availableBalance + comm.commissionAmount),
+    updatedAt: nowIso,
+  });
+
+  batch.set(doc(db, 'transactions', txId), {
+    transactionId: txId,
+    userId: comm.referrerUid,
+    type: 'referral_commission',
+    amount: comm.commissionAmount,
+    currency: 'USD',
+    status: 'completed',
+    reference: comm.commissionId,
+    description: `Tier ${comm.tier} Partner Commission (${comm.ratePercent}%) from ${comm.referredName} (${comm.sourceId})`,
+    createdAt: nowIso,
+    completedAt: nowIso,
+  } as Transaction);
+
+  batch.set(doc(db, 'ledgerEntries', ledDr), {
+    entryId: ledDr,
+    accountId: 'INDEXA_PARTNER_POOL',
+    transactionId: txId,
+    entryType: 'debit',
+    debit: comm.commissionAmount,
+    credit: 0,
+    currency: 'USD',
+    createdAt: nowIso,
+    memo: `Partner commission payout (${comm.commissionId})`,
+  } as LedgerEntry);
+
+  batch.set(doc(db, 'ledgerEntries', ledCr), {
+    entryId: ledCr,
+    accountId: comm.referrerUid,
+    transactionId: txId,
+    entryType: 'credit',
+    debit: 0,
+    credit: comm.commissionAmount,
+    currency: 'USD',
+    createdAt: nowIso,
+    memo: `Partner commission credited (${comm.commissionId})`,
+  } as LedgerEntry);
+
+  batch.set(doc(db, 'notifications', notifId), {
+    id: notifId,
+    userId: comm.referrerUid,
+    title: `${comm.ratePercent}% Partner Commission Credited`,
+    message: `Credited $${comm.commissionAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} (Tier ${comm.tier}) from ${comm.referredName}'s allocation.`,
+    type: 'system',
+    read: false,
+    createdAt: nowIso,
+  } as NotificationItem);
+
+  if (existingRef) {
+    batch.update(referralRef, {
+      commissionEarned: roundCurrency((existingRef.commissionEarned || 0) + comm.commissionAmount),
+      status: 'active',
+      updatedAt: nowIso,
+    });
+  }
+
+  batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+    logId: `LOG-${Date.now()}`,
+    actorId: adminId,
+    action: 'APPROVE_REFERRAL_COMMISSION',
+    targetId: comm.commissionId,
+    timestamp: nowIso,
+    metadata: JSON.stringify({
+      referrerUid: comm.referrerUid,
+      referredUserId: comm.referredUserId,
+      amount: comm.commissionAmount,
+      tier: comm.tier,
+    }),
+  } as AuditLog);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `referralCommissions/${commissionId}`);
   }
 }

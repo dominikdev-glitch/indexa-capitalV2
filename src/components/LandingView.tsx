@@ -1,208 +1,406 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ArrowRight,
-  TrendingUp,
-  ShieldCheck,
-  CheckCircle2,
-  Lock,
-  ChevronDown,
-  Layers,
-  ArrowUpRight,
-  Clock,
-  Sparkles,
-  Zap,
-  Globe,
-  Wallet,
-  Coins,
-  Check,
-  Calculator,
-  ExternalLink,
+  Menu,
+  X,
 } from 'lucide-react';
-import {
-  ALL_INVESTMENT_PLANS,
-  calculateInvestmentReturn,
-  QUANTUM_FAQS,
-} from '../services/financialEngine.ts';
-import { InvestmentPlan } from '../types/index.ts';
-import { AuthModal } from './AuthModal.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
-import confetti from 'canvas-confetti';
 
 interface LandingViewProps {
   onEnterApp: () => void;
   onOpenPlans: (planId?: string) => void;
-  onOpenDeposit: () => void;
-  onOpenWithdraw: () => void;
+  onNavigatePage: (tab: string) => void;
+  onOpenAuth?: (mode?: 'login' | 'register') => void;
+}
+
+interface DecodedSequence {
+  blobs: Blob[];
+  frameCount: number;
+  width: number;
+  height: number;
 }
 
 export const LandingView: React.FC<LandingViewProps> = ({
   onEnterApp,
   onOpenPlans,
-  onOpenDeposit,
-  onOpenWithdraw,
+  onNavigatePage,
+  onOpenAuth,
 }) => {
-  const { userProfile, wallet } = useAuth();
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const { firebaseUser } = useAuth();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Video State & Scrubbing
+  // Viewport & Motion Preferences
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [entered, setEntered] = useState(false);
+
+  // Frame Sequence State
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [videoLoaded, setVideoLoaded] = useState(false);
-  const [videoError, setVideoError] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const progressTextRef = useRef<HTMLSpanElement>(null);
+
+  const [loadPercent, setLoadPercent] = useState(0);
+  const [sequenceReady, setSequenceReady] = useState(false);
+  const [fallbackMode, setFallbackMode] = useState(false);
   const [navScrolled, setNavScrolled] = useState(false);
 
-  // RAF Interpolation & Video Scrubbing Refs
-  const targetTimeRef = useRef(0);
-  const currentVideoTimeRef = useRef(0);
+  // Beat index for non-obstructive corner captions:
+  // 0: Intro (0-14% on mobile, 0-18% on desktop)
+  // 1: Clear animation / subtle mid-beat on desktop (14-82% on mobile stays completely clear!)
+  // 2: Desktop mid caption (36-56%)
+  // 3: Final Hero CTA (82-100%)
+  const [activeBeat, setActiveBeat] = useState<0 | 1 | 2 | 3>(0);
+
+  // High-frequency refs (no React re-renders during scroll)
+  const targetProgressRef = useRef(0);
+  const currentProgressRef = useRef(0);
+  const lastDrawnFrameRef = useRef(-1);
   const rafIdRef = useRef<number | null>(null);
-  const isSeekingRef = useRef(false);
-  const pendingSeekTimeRef = useRef<number | null>(null);
 
-  // Interactive Calculator State
-  const [calcAmount, setCalcAmount] = useState<number>(1000);
-  const [selectedPlanForCalc, setSelectedPlanForCalc] = useState<InvestmentPlan>(ALL_INVESTMENT_PLANS[0]);
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
-  const [customVideoUrl, setCustomVideoUrl] = useState<string | null>(null);
+  // Sliding-window LRU ImageBitmap cache (keeps mobile GPU memory lean ~55MB)
+  const sequenceRef = useRef<DecodedSequence | null>(null);
+  const bitmapCacheRef = useRef<Map<number, ImageBitmap>>(new Map());
+  const decodingSetRef = useRef<Set<number>>(new Set());
+  const posterBitmapRef = useRef<ImageBitmap | null>(null);
 
-  // Detect mobile viewport on mount and resize
+  // Detect mobile & reduced motion + trigger smooth entrance
   useEffect(() => {
     const checkMobile = () => {
       setIsMobile(window.innerWidth < 768);
     };
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const checkMotion = () => setPrefersReducedMotion(motionQuery.matches);
+
     checkMobile();
+    checkMotion();
     window.addEventListener('resize', checkMobile, { passive: true });
-    return () => window.removeEventListener('resize', checkMobile);
+    motionQuery.addEventListener('change', checkMotion);
+
+    const r1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => setEntered(true));
+    });
+
+    return () => {
+      cancelAnimationFrame(r1);
+      window.removeEventListener('resize', checkMobile);
+      motionQuery.removeEventListener('change', checkMotion);
+    };
   }, []);
 
-  // Video Source paths matching user requirement:
-  // "in videos folder use indexa-mobile for mobile view and indexa-hero for desktop view"
-  const desktopVideoSrc = '/videos/indexa-hero.mp4?v=all-iframe-2';
-  const mobileVideoSrc = '/videos/indexa-mobile.mp4?v=all-iframe-2';
-  const activeVideoSrc = customVideoUrl || (isMobile ? mobileVideoSrc : desktopVideoSrc);
+  const bundleUrl = isMobile
+    ? '/videos/mobile-frames.bin?v=1'
+    : '/videos/hero-frames.bin?v=1';
+  const posterUrl = isMobile
+    ? '/videos/indexa-mobile-poster.webp'
+    : '/videos/indexa-hero-poster.webp';
+  const fallbackVideoUrl = isMobile
+    ? '/videos/indexa-mobile.mp4'
+    : '/videos/indexa-hero.mp4';
 
-  // Proactively check if the server returns an actual video rather than Vite's SPA fallback HTML
-  useEffect(() => {
-    let isMounted = true;
-    if (customVideoUrl) {
-      setVideoLoaded(true);
-      setVideoError(false);
-      return;
+  // Helper: Draw a bitmap onto canvas with crisp object-cover focal centering
+  const drawBitmapCover = useCallback((bitmap: ImageBitmap) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const displayW = canvas.clientWidth;
+    const displayH = canvas.clientHeight;
+    if (displayW === 0 || displayH === 0) return;
+
+    const targetW = Math.round(displayW * dpr);
+    const targetH = Math.round(displayH * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
 
-    const checkUrl = isMobile ? '/videos/indexa-mobile.mp4' : '/videos/indexa-hero.mp4';
-    fetch(checkUrl, { method: 'HEAD' })
-      .then((res) => {
-        if (!isMounted) return;
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/html') || res.status === 404) {
-          setVideoError(true);
-          setVideoLoaded(true);
-        } else if (contentType.includes('video')) {
-          setVideoError(false);
+    const imgW = bitmap.width;
+    const imgH = bitmap.height;
+    const scale = Math.max(targetW / imgW, targetH / imgH);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    // Center horizontally, keep slightly upper-biased vertically so character face & phone are never clipped
+    const dx = (targetW - drawW) * 0.5;
+    const dy = (targetH - drawH) * 0.42;
+
+    ctx.drawImage(bitmap, dx, dy, drawW, drawH);
+  }, []);
+
+  // Decode a single frame index into the bounded LRU cache
+  const decodeFrame = useCallback(
+    (idx: number, isPriority = false) => {
+      const seq = sequenceRef.current;
+      if (!seq || idx < 0 || idx >= seq.frameCount) return;
+      if (bitmapCacheRef.current.has(idx) || decodingSetRef.current.has(idx)) return;
+
+      decodingSetRef.current.add(idx);
+      const blob = seq.blobs[idx];
+
+      createImageBitmap(blob)
+        .then((bmp) => {
+          decodingSetRef.current.delete(idx);
+          const cache = bitmapCacheRef.current;
+
+          // Keep bounded cache size so iOS/Android never hits memory ceiling
+          const maxCache = isMobile ? 44 : 110;
+          if (cache.size >= maxCache) {
+            // Evict frame furthest from current scroll head
+            const head = Math.round(currentProgressRef.current * (seq.frameCount - 1));
+            let furthestKey = -1;
+            let maxDist = -1;
+            for (const key of cache.keys()) {
+              const dist = Math.abs(key - head);
+              if (dist > maxDist) {
+                maxDist = dist;
+                furthestKey = key;
+              }
+            }
+            if (furthestKey !== -1 && furthestKey !== idx) {
+              const evicted = cache.get(furthestKey);
+              cache.delete(furthestKey);
+              evicted?.close();
+            }
+          }
+
+          cache.set(idx, bmp);
+
+          // If this decoded frame is the one we currently want, draw immediately
+          const desired = Math.round(currentProgressRef.current * (seq.frameCount - 1));
+          if (isPriority && Math.abs(idx - desired) <= 1) {
+            drawBitmapCover(bmp);
+            lastDrawnFrameRef.current = idx;
+          }
+        })
+        .catch(() => {
+          decodingSetRef.current.delete(idx);
+        });
+    },
+    [drawBitmapCover, isMobile]
+  );
+
+  // Prefetch a sliding window around active frame
+  const prefetchWindow = useCallback(
+    (centerIdx: number) => {
+      const seq = sequenceRef.current;
+      if (!seq) return;
+      const radius = isMobile ? 16 : 30;
+      decodeFrame(centerIdx, true);
+      for (let offset = 1; offset <= radius; offset++) {
+        if (centerIdx + offset < seq.frameCount) decodeFrame(centerIdx + offset);
+        if (centerIdx - offset >= 0) decodeFrame(centerIdx - offset);
+      }
+    },
+    [decodeFrame, isMobile]
+  );
+
+  // Load frame-0 poster immediately at 0ms & stream packed binary frame bundle
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    // Clear previous sequence caches on viewport breakpoint switch
+    bitmapCacheRef.current.forEach((bmp) => bmp.close());
+    bitmapCacheRef.current.clear();
+    decodingSetRef.current.clear();
+    sequenceRef.current = null;
+    lastDrawnFrameRef.current = -1;
+    setSequenceReady(false);
+    setFallbackMode(false);
+    setLoadPercent(0);
+
+    // 1. Instant 0ms Poster decode to canvas
+    fetch(posterUrl, { signal: controller.signal })
+      .then((r) => r.blob())
+      .then((blob) => createImageBitmap(blob))
+      .then((bmp) => {
+        if (!active) {
+          bmp.close();
+          return;
+        }
+        posterBitmapRef.current?.close();
+        posterBitmapRef.current = bmp;
+        if (lastDrawnFrameRef.current === -1) {
+          drawBitmapCover(bmp);
         }
       })
       .catch(() => {
-        // Let video tag handle network natively
+        // Poster fallback handled via <img>
       });
 
+    // 2. Single-request fetch of binary packed WebP sequence
+    (async () => {
+      try {
+        if (typeof createImageBitmap !== 'function') {
+          throw new Error('createImageBitmap unavailable');
+        }
+
+        const res = await fetch(bundleUrl, { signal: controller.signal });
+        if (!res.ok) throw new Error('Bundle fetch failed');
+
+        const totalBytes = Number(res.headers.get('content-length') || 0);
+        let buffer: ArrayBuffer;
+
+        if (res.body && totalBytes > 0) {
+          const reader = res.body.getReader();
+          const combined = new Uint8Array(totalBytes);
+          let received = 0;
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              if (received + value.byteLength <= combined.length) {
+                combined.set(value, received);
+              }
+              received += value.byteLength;
+              if (active) {
+                setLoadPercent(Math.min(99, Math.round((received / totalBytes) * 100)));
+              }
+            }
+          }
+          buffer = combined.buffer;
+        } else {
+          buffer = await res.arrayBuffer();
+        }
+
+        if (!active) return;
+
+        // Parse IDXF header: [magic 4B][version 4B][frameCount 4B][lengths 4B * frameCount]
+        const view = new DataView(buffer);
+        const magic =
+          String.fromCharCode(view.getUint8(0)) +
+          String.fromCharCode(view.getUint8(1)) +
+          String.fromCharCode(view.getUint8(2)) +
+          String.fromCharCode(view.getUint8(3));
+
+        if (magic !== 'IDXF') {
+          throw new Error('Invalid frame bundle');
+        }
+
+        const frameCount = view.getUint32(8, true);
+        const blobs: Blob[] = new Array(frameCount);
+        let offset = 12 + frameCount * 4;
+
+        for (let i = 0; i < frameCount; i++) {
+          const len = view.getUint32(12 + i * 4, true);
+          blobs[i] = new Blob([buffer.slice(offset, offset + len)], { type: 'image/webp' });
+          offset += len;
+        }
+
+        // Pre-decode initial frame & neighborhood so first scroll is instantaneous
+        const firstBmp = await createImageBitmap(blobs[0]);
+        if (!active) {
+          firstBmp.close();
+          return;
+        }
+
+        sequenceRef.current = {
+          blobs,
+          frameCount,
+          width: firstBmp.width,
+          height: firstBmp.height,
+        };
+        bitmapCacheRef.current.set(0, firstBmp);
+
+        const initialFrameIdx = Math.round(currentProgressRef.current * (frameCount - 1));
+        setLoadPercent(100);
+        setSequenceReady(true);
+        prefetchWindow(initialFrameIdx);
+      } catch (err: unknown) {
+        if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
+        setFallbackMode(true);
+      }
+    })();
+
     return () => {
-      isMounted = false;
+      active = false;
+      controller.abort();
     };
-  }, [isMobile, customVideoUrl]);
+  }, [bundleUrl, posterUrl, drawBitmapCover, prefetchWindow]);
 
-  // Handle local video file upload / drag-and-drop
-  const handleVideoFileSelected = (file: File) => {
-    if (file && file.type.includes('video')) {
-      const url = URL.createObjectURL(file);
-      setCustomVideoUrl(url);
-      setVideoError(false);
-      setVideoLoaded(false);
-      confetti({ particleCount: 30, spread: 50, origin: { y: 0.6 } });
-    }
-  };
-
-  // Safe seek with frame accuracy on all-I-frame stream
-  const safeSeek = useCallback((time: number) => {
-    const video = videoRef.current;
-    if (!video || video.readyState < 1) return;
-    const duration = video.duration || 10;
-    const clamped = Math.max(0.001, Math.min(time, duration - 0.03));
-
-    // If browser is actively decoding a previous seek, queue this timestamp
-    if (video.seeking) {
-      pendingSeekTimeRef.current = clamped;
-      return;
-    }
-
-    try {
-      video.currentTime = clamped;
-    } catch {
-      // Ignore transient seek errors
-    }
+  // Cleanup GPU ImageBitmaps on unmount
+  useEffect(() => {
+    return () => {
+      bitmapCacheRef.current.forEach((bmp) => bmp.close());
+      bitmapCacheRef.current.clear();
+      posterBitmapRef.current?.close();
+    };
   }, []);
 
-  // Called when video completes a seek step
-  const handleSeeked = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
+  // Locked 60fps/120fps Canvas Scrub Loop
+  const renderLoop = useCallback(() => {
+    const target = targetProgressRef.current;
+    const diff = target - currentProgressRef.current;
 
-    if (pendingSeekTimeRef.current !== null) {
-      const nextTime = pendingSeekTimeRef.current;
-      pendingSeekTimeRef.current = null;
-      if (Math.abs(nextTime - video.currentTime) > 0.015) {
-        try {
-          video.currentTime = nextTime;
-        } catch {
-          // Ignore
+    if (Math.abs(diff) > 0.0005) {
+      currentProgressRef.current += prefersReducedMotion ? diff : diff * 0.16;
+    } else {
+      currentProgressRef.current = target;
+    }
+
+    const p = currentProgressRef.current;
+    const seq = sequenceRef.current;
+
+    if (seq) {
+      const targetIdx = Math.max(
+        0,
+        Math.min(seq.frameCount - 1, Math.round(p * (seq.frameCount - 1)))
+      );
+
+      if (targetIdx !== lastDrawnFrameRef.current) {
+        const cached = bitmapCacheRef.current.get(targetIdx);
+        if (cached) {
+          drawBitmapCover(cached);
+          lastDrawnFrameRef.current = targetIdx;
+          prefetchWindow(targetIdx);
+        } else {
+          // Draw nearest decoded neighbor immediately while priority-decoding target frame
+          let nearestBmp: ImageBitmap | undefined;
+          let nearestDist = Infinity;
+          for (const [k, bmp] of bitmapCacheRef.current.entries()) {
+            const d = Math.abs(k - targetIdx);
+            if (d < nearestDist) {
+              nearestDist = d;
+              nearestBmp = bmp;
+            }
+          }
+          if (nearestBmp) {
+            drawBitmapCover(nearestBmp);
+          }
+          prefetchWindow(targetIdx);
         }
       }
     }
-  }, []);
 
-  // Video Scrubbing RAF Loop with adaptive step smoothing
-  const updateVideoScrub = useCallback(() => {
-    const video = videoRef.current;
-    if (video && video.readyState >= 1) {
-      const targetTime = targetTimeRef.current;
-      const diff = targetTime - currentVideoTimeRef.current;
-      const distance = Math.abs(diff);
-
-      // Smooth adaptive interpolation:
-      // Prevents jumping large frame chunks on fast wheel/touch scroll
-      // while preserving 1:1 tactile responsiveness on slow scrolls
-      if (distance > 0.005) {
-        const dynamicMaxStep = distance > 1.5 ? 0.075 : distance > 0.5 ? 0.045 : 0.028;
-        const lerpRate = distance > 2 ? 0.16 : 0.11;
-
-        let step = diff * lerpRate;
-        if (Math.abs(step) > dynamicMaxStep) {
-          step = Math.sign(step) * dynamicMaxStep;
-        }
-        currentVideoTimeRef.current += step;
-        safeSeek(currentVideoTimeRef.current);
-      } else if (Math.abs(targetTime - video.currentTime) > 0.02 && !video.seeking) {
-        currentVideoTimeRef.current = targetTime;
-        safeSeek(targetTime);
-      }
+    // Update GPU scroll progress bar & percentage readout directly (0 React re-renders)
+    if (progressBarRef.current) {
+      progressBarRef.current.style.transform = `scaleX(${p})`;
     }
-    rafIdRef.current = requestAnimationFrame(updateVideoScrub);
-  }, [safeSeek]);
+    if (progressTextRef.current) {
+      progressTextRef.current.textContent = `${Math.round(p * 100)}%`;
+    }
+
+    rafIdRef.current = requestAnimationFrame(renderLoop);
+  }, [drawBitmapCover, prefetchWindow, prefersReducedMotion]);
 
   useEffect(() => {
-    rafIdRef.current = requestAnimationFrame(updateVideoScrub);
+    rafIdRef.current = requestAnimationFrame(renderLoop);
     return () => {
       if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
     };
-  }, [updateVideoScrub]);
+  }, [renderLoop]);
 
-  // Handle Scroll Progress across sticky 480vh section
+  // Passive Scroll & Resize Listener
   useEffect(() => {
     const handleScroll = () => {
       const scrollY = window.scrollY;
-      setNavScrolled(scrollY > 40);
+      const shouldSolid = scrollY > 40;
+      setNavScrolled((prev) => (prev === shouldSolid ? prev : shouldSolid));
 
       const container = scrollContainerRef.current;
       if (!container) return;
@@ -211,82 +409,66 @@ export const LandingView: React.FC<LandingViewProps> = ({
       const maxScroll = container.offsetHeight - window.innerHeight;
       if (maxScroll <= 0) return;
 
-      // rect.top is 0 when sticky starts, -maxScroll when finished
       const progress = Math.min(1, Math.max(0, -rect.top / maxScroll));
-      setScrollProgress(progress);
+      targetProgressRef.current = progress;
 
-      const video = videoRef.current;
-      const duration = video?.duration || 10;
-      targetTimeRef.current = progress * duration;
+      // Mobile: 0-14% intro -> 14-82% pure unobstructed video -> 82-100% final CTA
+      // Desktop: 0-18% intro -> 35-56% mid beat -> 80-100% final CTA
+      let nextBeat: 0 | 1 | 2 | 3 = 1;
+      if (window.innerWidth < 768) {
+        nextBeat = progress <= 0.14 ? 0 : progress >= 0.82 ? 3 : 1;
+      } else {
+        nextBeat =
+          progress <= 0.18
+            ? 0
+            : progress >= 0.35 && progress <= 0.56
+            ? 2
+            : progress >= 0.8
+            ? 3
+            : 1;
+      }
+      setActiveBeat((prev) => (prev === nextBeat ? prev : nextBeat));
+    };
+
+    const handleResize = () => {
+      handleScroll();
+      const seq = sequenceRef.current;
+      if (seq) {
+        const idx = Math.max(0, lastDrawnFrameRef.current);
+        const bmp = bitmapCacheRef.current.get(idx) || posterBitmapRef.current;
+        if (bmp) drawBitmapCover(bmp);
+      } else if (posterBitmapRef.current) {
+        drawBitmapCover(posterBitmapRef.current);
+      }
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleScroll, { passive: true });
+    window.addEventListener('resize', handleResize, { passive: true });
     handleScroll();
+
     return () => {
       window.removeEventListener('scroll', handleScroll);
-      window.removeEventListener('resize', handleScroll);
+      window.removeEventListener('resize', handleResize);
     };
-  }, []);
-
-  // Video Event Handlers
-  const handleLoadedMetadata = () => {
-    const video = videoRef.current;
-    if (video) {
-      video.muted = true;
-      video.defaultMuted = true;
-      video.playsInline = true;
-      const initialTime = Math.max(0.001, targetTimeRef.current || 0.001);
-      const playPromise = video.play();
-      if (playPromise !== undefined) {
-        playPromise
-          .then(() => {
-            video.pause();
-            video.currentTime = initialTime;
-          })
-          .catch(() => {
-            video.currentTime = initialTime;
-          });
-      } else {
-        video.currentTime = initialTime;
-      }
-    }
-    setVideoLoaded(true);
-    setVideoError(false);
-  };
-
-  const handleVideoError = () => {
-    // Graceful fallback if video fails to decode
-    setVideoError(true);
-    setVideoLoaded(true);
-  };
-
-  // Scroll to section helper
-  const scrollToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
-
-  // Calculator outputs
-  const calcOutput = calculateInvestmentReturn(calcAmount, selectedPlanForCalc);
+  }, [drawBitmapCover]);
 
   return (
-    <div className="w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white">
-      {/* 3. FIXED PREMIUM NAVIGATION BAR */}
+    <div className="w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white overflow-x-clip">
+      {/* FIXED MINIMALIST NAVIGATION BAR */}
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          entered ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
+        } ${
           navScrolled
-            ? 'bg-black/90 backdrop-blur-md border-b border-[#1E1E22] shadow-2xl py-3'
-            : 'bg-black/40 backdrop-blur-sm border-b border-white/5 py-4'
+            ? 'bg-black/88 backdrop-blur-md border-b border-[#1E1E22] py-3'
+            : 'bg-gradient-to-b from-black/75 to-transparent py-3.5 sm:py-4'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
-          {/* Left: Indexa Capital Logo & Wordmark */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+          {/* Left: Logo */}
           <div
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-3 cursor-pointer group select-none"
+            onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' })}
+            className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group select-none"
           >
             <img
               src="/logo.jpeg"
@@ -294,184 +476,198 @@ export const LandingView: React.FC<LandingViewProps> = ({
               className="h-8 w-auto rounded-lg object-contain border border-[#2E2E34] transition group-hover:border-white/40"
             />
             <div>
-              <span className="font-bold text-sm tracking-tight text-white block">
+              <span className="font-bold text-sm tracking-tight text-white block leading-none">
                 INDEXA CAPITAL
               </span>
-              <span className="text-[9px] uppercase tracking-wider text-[#71717A] block font-medium">
+              <span className="text-[9px] uppercase tracking-wider text-[#71717A] block font-medium mt-0.5">
                 Digital Wealth Custody
               </span>
             </div>
           </div>
 
-          {/* Center Nav Links */}
-          <nav className="hidden md:flex items-center gap-7 text-xs font-medium text-[#A1A1AA]">
-            <button
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="hover:text-white transition cursor-pointer"
-            >
-              Overview
-            </button>
-            <button
-              onClick={() => scrollToSection('plans')}
-              className="hover:text-white transition cursor-pointer"
-            >
-              Investment Plans
-            </button>
-            <button
-              onClick={() => scrollToSection('how-it-works')}
-              className="hover:text-white transition cursor-pointer"
-            >
-              How It Works
-            </button>
-            <button
-              onClick={() => scrollToSection('about')}
-              className="hover:text-white transition cursor-pointer"
-            >
-              About Us
-            </button>
-            <button
-              onClick={() => scrollToSection('faq')}
-              className="hover:text-white transition cursor-pointer"
-            >
-              FAQ
-            </button>
-          </nav>
-
-          {/* Right Action Controls */}
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          {/* Right Controls: Clean Login / Dashboard + Top Nav Hamburger (No Get Started button) */}
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                setAuthMode('login');
-                setAuthModalOpen(true);
+                if (firebaseUser) {
+                  onEnterApp();
+                } else if (onOpenAuth) {
+                  onOpenAuth('login');
+                } else {
+                  onNavigatePage('auth');
+                }
               }}
-              className="text-xs text-[#D4D4D8] hover:text-white px-3.5 py-2 rounded-xl transition font-medium cursor-pointer"
+              className="text-xs text-[#D4D4D8] hover:text-white px-3 py-2 rounded-xl transition font-medium cursor-pointer"
             >
-              Login
+              {firebaseUser ? 'Dashboard' : 'Login'}
             </button>
             <button
               type="button"
-              onClick={() => onEnterApp()}
-              className="text-xs bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-4 sm:px-5 py-2 rounded-xl transition shadow-lg shadow-white/10 flex items-center gap-1.5 cursor-pointer active:scale-95"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Toggle Menu"
+              className="p-2 rounded-xl bg-black/70 hover:bg-[#141418] border border-[#242428] text-white transition cursor-pointer"
             >
-              <span>Get Started</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
           </div>
         </div>
+
+        {/* Clean Top Nav Hamburger Menu (Available on Mobile & Desktop) */}
+        {mobileMenuOpen && (
+          <div className="mt-2 mx-4 sm:mx-auto sm:max-w-7xl sm:px-6 lg:px-8 flex justify-end">
+            <div className="w-full sm:w-72 rounded-2xl bg-[#09090B]/95 backdrop-blur-xl border border-[#242428] p-2.5 space-y-1 shadow-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenPlans();
+                }}
+                className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium text-[#D4D4D8] hover:text-white hover:bg-[#141418] transition block cursor-pointer"
+              >
+                Investment Plans
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigatePage('roadmap');
+                }}
+                className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium text-[#D4D4D8] hover:text-white hover:bg-[#141418] transition block cursor-pointer"
+              >
+                Execution Roadmap
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigatePage('about');
+                }}
+                className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium text-[#D4D4D8] hover:text-white hover:bg-[#141418] transition block cursor-pointer"
+              >
+                About Indexa Capital
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigatePage('referral-partner');
+                }}
+                className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium text-[#D4D4D8] hover:text-white hover:bg-[#141418] transition block cursor-pointer"
+              >
+                Referral Partner
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigatePage('privacy');
+                }}
+                className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium text-[#D4D4D8] hover:text-white hover:bg-[#141418] transition block cursor-pointer"
+              >
+                Privacy & Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigatePage('terms');
+                }}
+                className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-medium text-[#D4D4D8] hover:text-white hover:bg-[#141418] transition block cursor-pointer"
+              >
+                Terms of Service
+              </button>
+              <div className="pt-1 border-t border-[#1C1C22]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    if (firebaseUser) {
+                      onEnterApp();
+                    } else if (onOpenAuth) {
+                      onOpenAuth('login');
+                    } else {
+                      onNavigatePage('auth');
+                    }
+                  }}
+                  className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold text-[#4ADE80] hover:bg-[#141418] transition block cursor-pointer"
+                >
+                  {firebaseUser ? 'Investor Dashboard' : 'Investor Login'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
-      {/* 1. CINEMATIC VIDEO EXPERIENCE & 4. SCROLL-BASED SECTIONS (480vh) */}
+      {/* PURE SCROLL-DRIVEN VIDEO FRAME ANIMATION EXPERIENCE (450vh) */}
       <section
         ref={scrollContainerRef}
-        className="relative w-full h-[480vh] bg-black"
+        className="relative w-full h-[450vh] bg-black"
         id="hero-video-experience"
       >
-        {/* Sticky 100vh Viewport Container */}
-        <div className="sticky top-0 h-[100dvh] w-full overflow-hidden bg-black flex items-center justify-center">
-          
-          {/* Background Video Player with RequestAnimationFrame Scrubbing */}
-          <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-black">
-            {!videoError ? (
-              <video
-                ref={videoRef}
-                key={activeVideoSrc}
-                src={activeVideoSrc}
-                playsInline
-                muted
-                preload="auto"
-                controls={false}
-                autoPlay={false}
-                loop={false}
-                onLoadedMetadata={handleLoadedMetadata}
-                onLoadedData={handleLoadedMetadata}
-                onCanPlay={handleLoadedMetadata}
-                onSeeking={() => {
-                  isSeekingRef.current = true;
-                }}
-                onSeeked={handleSeeked}
-                onError={handleVideoError}
-                className="w-full h-full object-cover pointer-events-none select-none transition-opacity duration-700"
-                style={{
-                  opacity: videoLoaded ? 1 : 0,
-                  transform: 'translateZ(0)',
-                  willChange: 'transform',
-                }}
-              />
-            ) : null}
-
-            {/* Subtle Cinematic Loading State */}
-            {!videoLoaded && !videoError && (
-              <div className="absolute inset-0 bg-black flex items-center justify-center z-10 animate-pulse">
-                <div className="text-center space-y-2">
-                  <div className="w-8 h-8 border-2 border-[#242428] border-t-white rounded-full animate-spin mx-auto" />
-                  <p className="text-xs text-[#8E8E93] tracking-widest uppercase">
-                    Initializing Cinematic Reel...
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* High-Tech Fallback Stage if video is buffering or video files are pending */}
-            {videoError && (
-              <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-radial from-[#121217] via-[#08080A] to-[#000000] p-6 text-center select-none overflow-hidden">
-                {/* Subtle Ambient Grid */}
-                <div className="absolute inset-0 bg-[linear-gradient(to_right,#141418_1px,transparent_1px),linear-gradient(to_bottom,#141418_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] opacity-30 pointer-events-none" />
-
-                {/* Center Character Phone Preview Stage */}
-                <div className="relative z-10 max-w-sm w-full mx-auto p-6 rounded-3xl bg-[#0D0D10]/80 border border-[#242428] shadow-2xl backdrop-blur-xl">
-                  <div className="w-12 h-12 rounded-2xl bg-[#1C1C22] border border-[#2E2E34] flex items-center justify-center mx-auto mb-3 shadow-inner">
-                    <img src="/logo.jpeg" alt="Indexa" className="w-8 h-8 rounded-lg object-cover" />
-                  </div>
-                  <span className="text-[10px] uppercase font-bold text-[#4ADE80] tracking-wider block mb-1">
-                    Indexa Capital Dashboard
-                  </span>
-                  <div className="text-3xl font-extrabold text-white tracking-tight tabular-nums">
-                    $12,000.00
-                  </div>
-                  <div className="flex items-center justify-center gap-1.5 text-xs text-[#4ADE80] mt-1 font-semibold">
-                    <TrendingUp className="w-3.5 h-3.5" />
-                    <span>+5.00% Daily Fixed Returns Active</span>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-[#1F1F24] text-[11px] text-[#71717A] space-y-2">
-                    <p>Place <code className="text-white bg-[#1C1C22] px-1.5 py-0.5 rounded">indexa-hero.mp4</code> in the <code className="text-white bg-[#1C1C22] px-1.5 py-0.5 rounded">public/videos/</code> folder, or test live below:</p>
-                    <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1C1C22] hover:bg-[#25252C] border border-[#2E2E34] text-white text-xs font-semibold cursor-pointer transition active:scale-95 shadow-md">
-                      <span>Load Local Video File</span>
-                      <input
-                        type="file"
-                        accept="video/mp4,video/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) handleVideoFileSelected(file);
-                        }}
-                      />
-                    </label>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Dark Vignette Overlay for Crisp Text Contrast */}
-            <div className="absolute inset-0 pointer-events-none bg-gradient-to-r from-black/85 via-black/40 to-transparent md:w-3/5" />
-            <div className="absolute inset-0 pointer-events-none bg-gradient-to-t from-black via-transparent to-black/60" />
-          </div>
-
-          {/* SECTION 1 — HERO (0% to 22% Scroll Progress) */}
+        <div className="sticky top-0 h-[100dvh] w-full overflow-hidden bg-black">
+          {/* Frame Stage with Smooth Entrance Scale + Fade */}
           <div
-            className={`absolute left-0 right-0 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-out ${
-              scrollProgress <= 0.22
-                ? 'opacity-100 translate-y-0'
-                : 'opacity-0 -translate-y-8 pointer-events-none'
+            className={`absolute inset-0 w-full h-full bg-black transition-all duration-[900ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              entered ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.03]'
             }`}
           >
-            <div className="max-w-xl pointer-events-auto">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141416]/90 border border-[#2E2E34] text-[11px] font-semibold text-[#D4D4D8] mb-4 shadow-lg backdrop-blur-md">
-                <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-pulse" />
-                <span>5% Daily ROI • Multi-Chain Term Custody</span>
+            {/* 0ms Poster fallback underneath canvas */}
+            <img
+              src={posterUrl}
+              alt="Indexa Capital Showcase"
+              className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+            />
+
+            {/* Primary GPU Canvas (60-120fps WebP ImageBitmap Frame Sequence) */}
+            {!fallbackMode ? (
+              <canvas
+                ref={canvasRef}
+                className="absolute inset-0 w-full h-full block pointer-events-none select-none"
+              />
+            ) : (
+              <video
+                src={fallbackVideoUrl}
+                playsInline
+                muted
+                autoPlay
+                loop
+                className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+              />
+            )}
+
+            {/* Subtle edge scrims so character & phone center stage stay crystal sharp */}
+            <div className="hidden md:block absolute inset-y-0 left-0 w-2/5 pointer-events-none bg-gradient-to-r from-black/80 via-black/35 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 h-56 pointer-events-none bg-gradient-to-t from-black/95 via-black/45 to-transparent" />
+            <div className="absolute inset-x-0 top-0 h-24 pointer-events-none bg-gradient-to-b from-black/60 to-transparent" />
+          </div>
+
+          {/* BEAT 0 — INTRO CAPTION
+              Mobile: Compact bottom-anchored strip leaving upper 78% completely open!
+              Desktop: Left-edge editorial hero leaving center character & phone completely clear! */}
+          <div
+            className={`absolute inset-x-0 bottom-14 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              activeBeat === 0 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
+            }`}
+          >
+            <div className="max-w-sm md:max-w-md pointer-events-auto">
+              <div
+                className={`flex items-center gap-2 text-[10px] sm:text-[11px] font-semibold mb-1.5 sm:mb-3 transition-all duration-700 delay-100 ${
+                  entered ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
+                }`}
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80] animate-pulse" />
+                <span className="text-[#4ADE80] uppercase tracking-widest">5% Daily ROI</span>
+                <span className="text-[#52525B]">•</span>
+                <span className="text-[#A1A1AA]">Institutional Custody</span>
               </div>
 
-              <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-white tracking-tight leading-[1.08] mb-4">
+              <h1
+                className={`text-2xl sm:text-5xl font-extrabold text-white tracking-tight leading-[1.08] mb-2 sm:mb-3 transition-all duration-700 delay-200 ${
+                  entered ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+                }`}
+              >
                 Invest Smarter.
                 <br />
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-[#EAEAEA] to-[#8E8E93]">
@@ -479,676 +675,136 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 </span>
               </h1>
 
-              <p className="text-sm sm:text-base text-[#A1A1AA] leading-relaxed mb-6 max-w-lg">
-                Discover a smarter approach to managing your investments with Indexa Capital. Fixed-term cycles powered by automated daily returns and instant multi-chain settlements.
+              <p
+                className={`hidden sm:block text-sm text-[#A1A1AA] leading-relaxed mb-5 transition-all duration-700 delay-300 ${
+                  entered ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+                }`}
+              >
+                Automated 5% daily yield cycles with instant USDT TRC20 and Base USDC settlement.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div
+                className={`flex items-center gap-2.5 transition-all duration-700 delay-[380ms] ${
+                  entered ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+                }`}
+              >
                 <button
                   type="button"
-                  onClick={() => scrollToSection('plans')}
-                  className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-6 py-3 rounded-xl text-xs sm:text-sm transition shadow-xl active:scale-95 cursor-pointer flex items-center gap-2"
+                  onClick={() => onOpenPlans()}
+                  className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-4 sm:px-5 py-2.5 rounded-xl text-xs transition shadow-xl active:scale-95 cursor-pointer flex items-center gap-1.5"
                 >
-                  <span>Explore Investment Plans</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <span>Explore Plans</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => onEnterApp()}
-                  className="bg-[#141416]/80 hover:bg-[#1E1E22] text-white border border-[#2E2E34] font-semibold px-5 py-3 rounded-xl text-xs sm:text-sm transition backdrop-blur-md active:scale-95 cursor-pointer flex items-center gap-2"
+                  onClick={() => {
+                    if (firebaseUser) {
+                      onEnterApp();
+                    } else if (onOpenAuth) {
+                      onOpenAuth('register');
+                    } else {
+                      onEnterApp();
+                    }
+                  }}
+                  className="bg-black/75 hover:bg-[#18181C] text-white border border-[#2E2E34] font-semibold px-4 py-2.5 rounded-xl text-xs transition active:scale-95 cursor-pointer"
                 >
-                  <span>Get Started</span>
+                  Get Started
                 </button>
-              </div>
-
-              {/* Scroll down prompt */}
-              <div className="mt-10 flex items-center gap-2 text-[11px] text-[#71717A]">
-                <div className="w-4 h-6 rounded-full border border-[#3E3E46] flex items-start justify-center p-1">
-                  <div className="w-1 h-1.5 rounded-full bg-[#EAEAEA] animate-bounce" />
-                </div>
-                <span>Scroll down to control the video reel</span>
               </div>
             </div>
           </div>
 
-          {/* SECTION 2 — THE EXPERIENCE (25% to 47% Scroll Progress) */}
+          {/* BEAT 2 — DESKTOP-ONLY LEFT EDGE EDITORIAL ACCENT (35–56%)
+              Never shown on mobile so mobile stays 100% unobstructed */}
           <div
-            className={`absolute left-0 right-0 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-out ${
-              scrollProgress >= 0.24 && scrollProgress <= 0.48
-                ? 'opacity-100 translate-y-0'
-                : scrollProgress < 0.24
-                ? 'opacity-0 translate-y-8 pointer-events-none'
-                : 'opacity-0 -translate-y-8 pointer-events-none'
+            className={`hidden md:block absolute left-0 right-0 top-1/2 -translate-y-1/2 max-w-7xl mx-auto px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              activeBeat === 2 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
             }`}
           >
-            <div className="max-w-xl pointer-events-auto">
-              <span className="text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
-                02 / THE EXPERIENCE
+            <div className="max-w-xs pointer-events-auto">
+              <span className="text-[11px] uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
+                02 / Simplified Custody
               </span>
-
-              <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight mb-4">
-                Your Financial Journey.
-                <br />
-                <span className="text-[#8E8E93]">Simplified.</span>
-              </h2>
-
-              <p className="text-sm sm:text-base text-[#A1A1AA] leading-relaxed mb-6 max-w-lg">
-                Experience a modern investment platform designed to put account visibility, investment management, and portfolio tracking at your fingertips.
-              </p>
-
-              {/* 3 Clean Highlights (Zero-Pill Minimalist Aesthetic) */}
-              <div className="space-y-3">
-                <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#0D0D10]/80 border border-[#222226] backdrop-blur-md max-w-md">
-                  <span className="w-8 h-8 rounded-xl bg-[#17171C] border border-[#2E2E34] flex items-center justify-center text-[#4ADE80] shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                  <div>
-                    <h3 className="text-xs font-bold text-white">Intuitive Dashboard</h3>
-                    <p className="text-[11px] text-[#8E8E93]">Clean portfolio analytics with live daily yield counters.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#0D0D10]/80 border border-[#222226] backdrop-blur-md max-w-md">
-                  <span className="w-8 h-8 rounded-xl bg-[#17171C] border border-[#2E2E34] flex items-center justify-center text-[#4ADE80] shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                  <div>
-                    <h3 className="text-xs font-bold text-white">Account Management</h3>
-                    <p className="text-[11px] text-[#8E8E93]">Dedicated crypto addresses for USDT TRC20 and Base USDC.</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 p-3 rounded-2xl bg-[#0D0D10]/80 border border-[#222226] backdrop-blur-md max-w-md">
-                  <span className="w-8 h-8 rounded-xl bg-[#17171C] border border-[#2E2E34] flex items-center justify-center text-[#4ADE80] shrink-0">
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                  <div>
-                    <h3 className="text-xs font-bold text-white">Investment Tracking</h3>
-                    <p className="text-[11px] text-[#8E8E93]">Cycle countdowns, automated principal refunds, and payout logs.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SECTION 3 — INVESTMENT MANAGEMENT (50% to 72% Scroll Progress) */}
-          <div
-            className={`absolute left-0 right-0 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-out ${
-              scrollProgress >= 0.49 && scrollProgress <= 0.73
-                ? 'opacity-100 translate-y-0'
-                : scrollProgress < 0.49
-                ? 'opacity-0 translate-y-8 pointer-events-none'
-                : 'opacity-0 -translate-y-8 pointer-events-none'
-            }`}
-          >
-            <div className="max-w-xl pointer-events-auto">
-              <span className="text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
-                03 / INVESTMENT MANAGEMENT
-              </span>
-
-              <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight mb-4">
+              <h2 className="text-4xl font-extrabold text-white tracking-tight leading-tight mb-3">
                 Everything You Need.
                 <br />
                 <span className="text-[#8E8E93]">One Dashboard.</span>
               </h2>
-
-              <p className="text-sm sm:text-base text-[#A1A1AA] leading-relaxed mb-6 max-w-lg">
-                Monitor your account, explore investment opportunities, and manage your portfolio through one streamlined experience with institutional precision.
+              <p className="text-sm text-[#A1A1AA] leading-relaxed mb-4">
+                Live balance reconciliation, fixed-term cycle tracking, and zero-surcharge settlements.
               </p>
-
-              {/* 4 Feature Highlights with Restrained Emerald Accents */}
-              <div className="grid grid-cols-2 gap-3 max-w-lg">
-                <div className="p-3.5 rounded-2xl bg-[#0D0D10]/80 border border-[#242428] backdrop-blur-md">
-                  <span className="text-xs font-bold text-white block mb-0.5">Real-time Account Overview</span>
-                  <span className="text-[11px] text-[#8E8E93] leading-snug block">Instant balance reconciliation and live equity tracking.</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#0D0D10]/80 border border-[#242428] backdrop-blur-md">
-                  <span className="text-xs font-bold text-white block mb-0.5">Investment Plan Management</span>
-                  <span className="text-[11px] text-[#8E8E93] leading-snug block">10D, 20D, 30D, and 40D fixed-term positions.</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#0D0D10]/80 border border-[#242428] backdrop-blur-md">
-                  <span className="text-xs font-bold text-white block mb-0.5">Transaction History</span>
-                  <span className="text-[11px] text-[#8E8E93] leading-snug block">Complete ledger of deposits, daily yields, and withdrawals.</span>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-[#0D0D10]/80 border border-[#242428] backdrop-blur-md">
-                  <span className="text-xs font-bold text-[#4ADE80] block mb-0.5">Account Activity & Clearance</span>
-                  <span className="text-[11px] text-[#8E8E93] leading-snug block">0% surcharge settlement into external wallets.</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* SECTION 4 — FINAL HERO (75% to 100% Scroll Progress) */}
-          <div
-            className={`absolute left-0 right-0 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-out ${
-              scrollProgress >= 0.74
-                ? 'opacity-100 translate-y-0'
-                : 'opacity-0 translate-y-8 pointer-events-none'
-            }`}
-          >
-            <div className="max-w-xl pointer-events-auto">
-              <span className="text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
-                04 / TAKE CONTROL
-              </span>
-
-              <h2 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-white tracking-tight leading-tight mb-4">
-                Take Control of Your
-                <br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-[#EAEAEA] to-[#8E8E93]">
-                  Investment Journey.
-                </span>
-              </h2>
-
-              <p className="text-sm sm:text-base text-[#A1A1AA] leading-relaxed mb-6 max-w-lg">
-                Discover the Indexa Capital experience. Join our global institutional client network and activate your first fixed-term position today.
-              </p>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onEnterApp()}
-                  className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-7 py-3.5 rounded-xl text-sm transition shadow-2xl shadow-white/20 active:scale-95 cursor-pointer flex items-center gap-2"
-                >
-                  <span>Explore Indexa Capital</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => scrollToSection('plans')}
-                  className="bg-[#141416]/80 hover:bg-[#1E1E22] text-white border border-[#2E2E34] font-semibold px-5 py-3.5 rounded-xl text-sm transition backdrop-blur-md active:scale-95 cursor-pointer flex items-center gap-2"
-                >
-                  <span>View All Plans</span>
-                  <ChevronDown className="w-4 h-4 text-[#8E8E93]" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom Progress Bar Indicator */}
-          <div className="absolute bottom-4 left-4 right-4 max-w-md mx-auto z-30 pointer-events-none">
-            <div className="flex items-center justify-between text-[10px] text-[#71717A] mb-1 font-mono">
-              <span>REEL SEQUENCE</span>
-              <span>{Math.round(scrollProgress * 100)}%</span>
-            </div>
-            <div className="w-full h-1 bg-[#1C1C22] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-white transition-all duration-75 ease-out"
-                style={{ width: `${scrollProgress * 100}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. BELOW-THE-FOLD CONTENT */}
-
-      {/* SECTION 5A: INTERACTIVE INVESTMENT PLANS */}
-      <section id="plans" className="py-20 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#1C1C22]">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="p-1 rounded-lg bg-[#141416] text-[#4ADE80] border border-[#242428]">
-                <TrendingUp className="w-4 h-4" />
-              </span>
-              <span className="text-xs uppercase tracking-wider text-[#4ADE80] font-bold">
-                Fixed-Term Cycles
-              </span>
-            </div>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-              Institutional Investment Plans
-            </h2>
-            <p className="text-xs sm:text-sm text-[#8E8E93] mt-1.5 max-w-xl">
-              Transparent fixed cycles featuring automated 5% daily returns credited directly to your investor wallet, with 100% principal return at maturity.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onOpenPlans()}
-            className="text-xs bg-[#17171A] hover:bg-[#222226] text-white border border-[#2E2E34] px-4 py-2.5 rounded-xl transition font-medium self-start md:self-auto flex items-center gap-1.5 cursor-pointer"
-          >
-            <span>Open in Dashboard</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {/* 4 Cards Grid (10D Lite, 20D Standard, 30D Pro, 40D VIP) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
-          {ALL_INVESTMENT_PLANS.slice(0, 4).map((plan) => {
-            const isVip = plan.isUnlimitedMax;
-            const isPro = plan.durationDays === 30;
-
-            return (
-              <div
-                key={plan.planId}
-                onClick={() => {
-                  setSelectedPlanForCalc(plan);
-                  onOpenPlans(plan.planId);
-                }}
-                className={`p-5 rounded-3xl border transition-all duration-200 cursor-pointer flex flex-col justify-between group active:scale-[0.99] hover:shadow-2xl ${
-                  isVip
-                    ? 'bg-gradient-to-br from-[#1C170E] via-[#141416] to-[#0E0E10] border-amber-500/40 hover:border-amber-400'
-                    : isPro
-                    ? 'bg-gradient-to-br from-[#151121] via-[#141416] to-[#0E0E10] border-purple-500/40 hover:border-purple-400'
-                    : 'bg-[#101012] border-[#222226] hover:border-[#38383E]'
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-1 mb-2">
-                    <span className="text-xs font-bold text-white group-hover:text-white transition">
-                      {plan.name}
-                    </span>
-                    <span className="text-[10px] text-[#A1A1AA] bg-[#1C1C1F] px-2 py-0.5 rounded-full border border-[#2A2A30]">
-                      {plan.durationDays} Days
-                    </span>
-                  </div>
-
-                  <div className="my-4">
-                    <span className="text-3xl font-extrabold text-white tracking-tight">5%</span>
-                    <span className="text-xs text-[#8E8E93] font-semibold ml-1 uppercase">Daily ROI</span>
-                    <div className="text-[11px] font-bold text-[#4ADE80] mt-0.5">
-                      +{plan.totalRoiPercent}% Total Return
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs text-[#8E8E93] pt-2 border-t border-[#1F1F24]">
-                    <div className="flex justify-between">
-                      <span>Minimum:</span>
-                      <span className="text-white font-medium">${plan.minimumAmount.toLocaleString()}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Maximum:</span>
-                      <span className="text-white font-medium">
-                        {plan.isUnlimitedMax ? 'Unlimited' : `$${plan.maximumAmount.toLocaleString()}`}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Principal:</span>
-                      <span className="text-[#4ADE80] font-medium">100% Refunded</span>
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="mt-5 w-full bg-[#1C1C20] group-hover:bg-[#EAEAEA] group-hover:text-[#0A0A0B] text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5"
-                >
-                  <span>Select {plan.durationDays}D Plan</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Live Interactive Profit Calculator */}
-        <div className="bg-[#0E0E11] border border-[#242428] rounded-3xl p-6 sm:p-8 shadow-2xl">
-          <div className="flex items-center gap-2 mb-4">
-            <Calculator className="w-4 h-4 text-[#4ADE80]" />
-            <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
-              Interactive Return Estimator
-            </h3>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            {/* Input Controls */}
-            <div className="lg:col-span-6 space-y-4">
-              <div>
-                <label className="text-xs text-[#8E8E93] block mb-1.5 font-medium">
-                  Select Investment Plan
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {ALL_INVESTMENT_PLANS.slice(0, 4).map((p) => (
-                    <button
-                      key={p.planId}
-                      type="button"
-                      onClick={() => setSelectedPlanForCalc(p)}
-                      className={`p-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                        selectedPlanForCalc.planId === p.planId
-                          ? 'bg-white text-black border-white shadow-md'
-                          : 'bg-[#141416] text-[#A1A1AA] border-[#222226] hover:text-white'
-                      }`}
-                    >
-                      {p.durationDays} Days
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs text-[#8E8E93] mb-1.5">
-                  <span>Investment Principal (USD)</span>
-                  <span className="text-white font-bold">${calcAmount.toLocaleString()}</span>
-                </div>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-[#71717A]">$</span>
-                  <input
-                    type="number"
-                    min={selectedPlanForCalc.minimumAmount}
-                    max={selectedPlanForCalc.isUnlimitedMax ? 1000000 : selectedPlanForCalc.maximumAmount}
-                    step={100}
-                    value={calcAmount}
-                    onChange={(e) => setCalcAmount(Number(e.target.value) || 0)}
-                    className="w-full bg-[#141416] border border-[#242428] rounded-xl py-2.5 pl-8 pr-4 text-sm font-bold text-white focus:outline-none focus:border-white transition tabular-nums"
-                  />
-                </div>
-              </div>
-
-              {/* Quick Preset Buttons */}
-              <div className="grid grid-cols-4 gap-2">
-                {[500, 1000, 5000, 10000].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setCalcAmount(amt)}
-                    className="py-1.5 rounded-lg bg-[#141416] hover:bg-[#1C1C1F] border border-[#222226] text-[11px] font-medium text-[#D4D4D8] transition cursor-pointer"
-                  >
-                    ${amt.toLocaleString()}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Calculated Breakdown Display */}
-            <div className="lg:col-span-6 bg-[#141416] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-3">
-              <div className="flex justify-between items-center text-xs pb-2 border-b border-[#1F1F24]">
-                <span className="text-[#8E8E93]">Daily Accrual (5%):</span>
-                <span className="text-sm font-bold text-[#4ADE80] tabular-nums">
-                  +${calcOutput.dailyProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / day
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center text-xs pb-2 border-b border-[#1F1F24]">
-                <span className="text-[#8E8E93]">Payout Cycle:</span>
-                <span className="text-white font-medium">
-                  {selectedPlanForCalc.cyclesTotal} Times ({selectedPlanForCalc.durationDays} Calendar Days)
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center text-xs pb-2 border-b border-[#1F1F24]">
-                <span className="text-[#8E8E93]">Total Net Yield ({selectedPlanForCalc.totalRoiPercent}%):</span>
-                <span className="text-white font-bold tabular-nums">
-                  +${calcOutput.totalProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center text-xs pb-2 border-b border-[#1F1F24]">
-                <span className="text-[#8E8E93]">Principal Return:</span>
-                <span className="text-white font-medium">
-                  ${calcAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (100% Refunded)
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center pt-1 text-sm font-bold">
-                <span className="text-white">Total Expected Payout:</span>
-                <span className="text-xl sm:text-2xl text-white font-extrabold tabular-nums">
-                  ${calcOutput.totalMaturityPayout.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
-              </div>
-
               <button
                 type="button"
-                onClick={() => onOpenPlans(selectedPlanForCalc.planId)}
-                className="w-full mt-3 bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95"
+                onClick={() => onNavigatePage('roadmap')}
+                className="text-xs font-semibold text-white hover:text-[#4ADE80] transition inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <span>Activate {selectedPlanForCalc.name}</span>
+                <span>View Execution Roadmap</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
-        </div>
-      </section>
 
-      {/* SECTION 5B: HOW IT WORKS (4-STEP WORKFLOW) */}
-      <section id="how-it-works" className="py-20 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#1C1C22]">
-        <div className="text-center max-w-2xl mx-auto mb-14">
-          <span className="text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
-            Execution Roadmap
-          </span>
-          <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-            How Indexa Capital Works
-          </h2>
-          <p className="text-xs sm:text-sm text-[#8E8E93] mt-2">
-            Automated multi-chain asset allocation built for institutions, partners, and discerning capital allocators.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] relative">
-            <span className="text-3xl font-extrabold text-[#2A2A32] block mb-3 font-mono">01</span>
-            <h3 className="text-sm font-bold text-white mb-1.5">Open Investor Account</h3>
-            <p className="text-xs text-[#8E8E93] leading-relaxed">
-              Create an institutional account or sign in with Google. Dedicated cryptocurrency addresses are provisioned on-chain instantly.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] relative">
-            <span className="text-3xl font-extrabold text-[#2A2A32] block mb-3 font-mono">02</span>
-            <h3 className="text-sm font-bold text-white mb-1.5">Deposit Inbound Capital</h3>
-            <p className="text-xs text-[#8E8E93] leading-relaxed">
-              Fund your balance using USDT (TRC20), Base USDC, Bitcoin, Ethereum, Solana, or Tron with 0% institutional surcharge.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] relative">
-            <span className="text-3xl font-extrabold text-[#2A2A32] block mb-3 font-mono">03</span>
-            <h3 className="text-sm font-bold text-white mb-1.5">Select Term Cycle</h3>
-            <p className="text-xs text-[#8E8E93] leading-relaxed">
-              Choose your fixed-term allocation (10, 20, 30, or 40 days). Daily 5% returns start accruing automatically upon confirmation.
-            </p>
-          </div>
-
-          <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] relative">
-            <span className="text-3xl font-extrabold text-[#2A2A32] block mb-3 font-mono">04</span>
-            <h3 className="text-sm font-bold text-white mb-1.5">Instant Settlement</h3>
-            <p className="text-xs text-[#8E8E93] leading-relaxed">
-              Withdraw available returns and returned principal directly to your external TRC20 or Base USDC wallet anytime with zero hold.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 5C: PLATFORM SECURITY & ARCHITECTURE */}
-      <section id="about" className="py-20 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-[#1C1C22]">
-        <div className="bg-gradient-to-br from-[#121217] via-[#0E0E11] to-[#0A0A0C] border border-[#242428] rounded-3xl p-6 sm:p-12 shadow-2xl">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7 space-y-4">
-              <span className="text-xs uppercase tracking-widest text-[#4ADE80] font-bold block">
-                Digital Asset Architecture
+          {/* BEAT 3 — FINAL POSE CTA (82–100%)
+              Tucked cleanly at bottom on mobile & left on desktop */}
+          <div
+            className={`absolute inset-x-0 bottom-14 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              activeBeat === 3 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
+            }`}
+          >
+            <div className="max-w-sm md:max-w-md pointer-events-auto">
+              <span className="text-[10px] sm:text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-1.5">
+                Take Control
               </span>
-              <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight">
-                Enterprise Multi-Chain Custody & Autonomous Execution
+              <h2 className="text-2xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight mb-2 sm:mb-3">
+                Your Capital.
+                <br />
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-[#EAEAEA] to-[#8E8E93]">
+                  Autonomous Yield.
+                </span>
               </h2>
-              <p className="text-xs sm:text-sm text-[#A1A1AA] leading-relaxed">
-                Indexa Capital combines enterprise multi-signature cold storage with automated daily yield clearing. Our settlement protocol guarantees instantaneous reconciliation across Tron and Base networks without third-party delay.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="flex items-center gap-2.5 text-xs text-white">
-                  <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                  <span>256-Bit SSL Ledger Encryption</span>
-                </div>
-                <div className="flex items-center gap-2.5 text-xs text-white">
-                  <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                  <span>0% Payout Surcharge Guarantee</span>
-                </div>
-                <div className="flex items-center gap-2.5 text-xs text-white">
-                  <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                  <span>Strict USDT TRC20 & Base USDC Clearance</span>
-                </div>
-                <div className="flex items-center gap-2.5 text-xs text-white">
-                  <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                  <span>24/7 Autonomous Return Processing</span>
-                </div>
-              </div>
-
-              <div className="pt-4 flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 mt-3">
                 <button
                   type="button"
                   onClick={() => onEnterApp()}
-                  className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-6 py-2.5 rounded-xl text-xs transition shadow-md active:scale-95 cursor-pointer"
+                  className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-5 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm transition shadow-2xl shadow-white/15 active:scale-95 cursor-pointer flex items-center gap-1.5"
                 >
-                  Enter Investor Portal
+                  <span>Explore Indexa Capital</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
-            </div>
-
-            {/* Architecture Stat Metric Cards */}
-            <div className="lg:col-span-5 grid grid-cols-2 gap-3">
-              <div className="p-4 rounded-2xl bg-[#08080A] border border-[#222226] text-left">
-                <span className="text-[11px] text-[#71717A] block font-medium">Daily Fixed Yield</span>
-                <span className="text-2xl font-extrabold text-white tabular-nums block mt-1">5.00%</span>
-                <span className="text-[10px] text-[#4ADE80] mt-0.5 block">Automated Daily</span>
-              </div>
-              <div className="p-4 rounded-2xl bg-[#08080A] border border-[#222226] text-left">
-                <span className="text-[11px] text-[#71717A] block font-medium">Referral Commission</span>
-                <span className="text-2xl font-extrabold text-[#4ADE80] tabular-nums block mt-1">10.00%</span>
-                <span className="text-[10px] text-[#71717A] mt-0.5 block">Instant Direct Payout</span>
-              </div>
-              <div className="p-4 rounded-2xl bg-[#08080A] border border-[#222226] text-left">
-                <span className="text-[11px] text-[#71717A] block font-medium">Settlement Speed</span>
-                <span className="text-2xl font-extrabold text-white tabular-nums block mt-1">&lt; 15 min</span>
-                <span className="text-[10px] text-[#71717A] mt-0.5 block">Blockchain Dispatched</span>
-              </div>
-              <div className="p-4 rounded-2xl bg-[#08080A] border border-[#222226] text-left">
-                <span className="text-[11px] text-[#71717A] block font-medium">Custody Surcharge</span>
-                <span className="text-2xl font-extrabold text-white tabular-nums block mt-1">0.00%</span>
-                <span className="text-[10px] text-[#4ADE80] mt-0.5 block">Zero Platform Fee</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 5D: VERIFIED FAQ */}
-      <section id="faq" className="py-20 sm:py-24 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto border-t border-[#1C1C22]">
-        <div className="text-center mb-12">
-          <span className="text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
-            Institutional Clarification
-          </span>
-          <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-            Frequently Asked Questions
-          </h2>
-        </div>
-
-        <div className="space-y-3">
-          {QUANTUM_FAQS.map((faq, idx) => {
-            const isOpen = openFaqIndex === idx;
-            return (
-              <div
-                key={idx}
-                className="rounded-2xl bg-[#0D0D10] border border-[#222226] overflow-hidden transition"
-              >
                 <button
                   type="button"
-                  onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                  className="w-full p-4 sm:p-5 text-left flex items-center justify-between gap-3 text-xs sm:text-sm font-bold text-white hover:text-[#4ADE80] transition cursor-pointer"
+                  onClick={() => onNavigatePage('roadmap')}
+                  className="bg-black/75 hover:bg-[#18181C] text-white border border-[#2E2E34] font-semibold px-4 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm transition active:scale-95 cursor-pointer"
                 >
-                  <span>{faq.question}</span>
-                  <ChevronDown
-                    className={`w-4 h-4 text-[#8E8E93] transition-transform duration-200 shrink-0 ${
-                      isOpen ? 'rotate-180 text-white' : ''
-                    }`}
-                  />
+                  View Plans & Roadmap
                 </button>
-                {isOpen && (
-                  <div className="px-4 sm:px-5 pb-5 text-xs text-[#A1A1AA] leading-relaxed border-t border-[#1F1F24] pt-3">
-                    {faq.answer}
-                  </div>
-                )}
               </div>
-            );
-          })}
+            </div>
+          </div>
+
+          {/* Minimal Bottom Dock: Whisper-thin Sequence Scrub Line Only (Links live in Top Nav Hamburger) */}
+          <div className="absolute bottom-3 inset-x-0 px-4 z-30 pointer-events-none">
+            <div className="max-w-md mx-auto">
+              <div className="flex items-center justify-between text-[9px] text-[#71717A] mb-1 font-mono tracking-wider">
+                <span>
+                  {sequenceReady
+                    ? 'SCROLL TO EXPLORE FRAME SEQUENCE'
+                    : `SYNCING FRAMES · ${loadPercent}%`}
+                </span>
+                <span ref={progressTextRef}>0%</span>
+              </div>
+              <div className="w-full h-[3px] bg-[#1C1C22] rounded-full overflow-hidden">
+                <div
+                  ref={progressBarRef}
+                  className="h-full w-full bg-white origin-left"
+                  style={{ transform: 'scaleX(0)', willChange: 'transform' }}
+                />
+              </div>
+            </div>
+          </div>
         </div>
       </section>
-
-      {/* 6. GLOBAL FOOTER */}
-      <footer className="border-t border-[#1C1C22] bg-[#050507] py-12 px-4 sm:px-6 lg:px-8 text-xs text-[#71717A]">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 mb-10">
-          <div>
-            <div className="flex items-center gap-2.5 mb-3">
-              <img
-                src="/logo.jpeg"
-                alt="Indexa Capital"
-                className="h-7 w-auto rounded-lg object-contain border border-[#2E2E34]"
-              />
-              <span className="font-bold text-sm text-white">INDEXA CAPITAL</span>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[#8E8E93]">
-              Premier multi-chain fixed-term wealth management and daily automated yields across 10 to 40-day cycles.
-            </p>
-          </div>
-
-          <div>
-            <span className="text-white font-bold text-xs block mb-3">Platform Navigation</span>
-            <ul className="space-y-2 text-[11px]">
-              <li>
-                <button onClick={() => scrollToSection('plans')} className="hover:text-white transition cursor-pointer">
-                  5% Daily Investment Plans
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onEnterApp()} className="hover:text-white transition cursor-pointer">
-                  Investor Dashboard
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onOpenDeposit()} className="hover:text-white transition cursor-pointer">
-                  Instant Crypto Deposit
-                </button>
-              </li>
-              <li>
-                <button onClick={() => onOpenWithdraw()} className="hover:text-white transition cursor-pointer">
-                  Withdraw Funds (TRC20 & Base)
-                </button>
-              </li>
-            </ul>
-          </div>
-
-          <div>
-            <span className="text-white font-bold text-xs block mb-3">Settlement Protocols</span>
-            <ul className="space-y-2 text-[11px]">
-              <li>Tether USD (Tron TRC20)</li>
-              <li>USD Coin (Base Network)</li>
-              <li>Bitcoin Network (BTC)</li>
-              <li>Ethereum Mainnet (ETH)</li>
-              <li>Solana High-Speed Layer (SOL)</li>
-            </ul>
-          </div>
-
-          <div>
-            <span className="text-white font-bold text-xs block mb-3">Security & Compliance</span>
-            <p className="text-[11px] text-[#8E8E93] leading-relaxed mb-3">
-              Cryptocurrency positions are custodied in multi-sig cold storage architecture with continuous ledger reconciliation.
-            </p>
-            <div className="inline-flex items-center gap-1.5 text-[10px] text-[#4ADE80] bg-[#142318] border border-[#1E3A24] px-2.5 py-1 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]" />
-              <span>Institutional Gateways Operational</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="max-w-7xl mx-auto pt-6 border-t border-[#141418] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px]">
-          <span>© 2026 Indexa Capital (indexacapitaltrades.com). All rights reserved.</span>
-          <div className="flex items-center gap-4">
-            <span className="hover:text-white transition cursor-pointer">Terms of Service</span>
-            <span className="hover:text-white transition cursor-pointer">Privacy & Custody Policy</span>
-            <span className="hover:text-white transition cursor-pointer">Disclosures</span>
-          </div>
-        </div>
-      </footer>
-
-      {/* Global Auth Modal */}
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onSuccess={() => {
-          onEnterApp();
-        }}
-        initialMode={authMode}
-      />
     </div>
   );
 };
