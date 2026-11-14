@@ -74,8 +74,8 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
   return (
     <div className="min-h-screen w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white flex flex-col">
       {/* Shared Institutional Header */}
-      <header className="sticky top-0 z-50 bg-black/90 backdrop-blur-md border-b border-[#1E1E22] py-3.5">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-50 bg-black/90 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
           <div
             onClick={() => handleNavClick('landing')}
             className="flex items-center gap-3 cursor-pointer group select-none"

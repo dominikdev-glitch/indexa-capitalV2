@@ -15,15 +15,13 @@ import {
   CheckCircle2,
   ExternalLink,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
-  settleDepositWebhook,
-  roundCurrency,
 } from '../services/financialEngine.ts';
 import { CryptoWalletInfo, Transaction } from '../types/index.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
@@ -47,6 +45,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
   const [txHash, setTxHash] = useState<string>('');
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [depositError, setDepositError] = useState<string | null>(null);
   const [submissionSuccess, setSubmissionSuccess] = useState<{
     reference: string;
     amount: number;
@@ -77,16 +76,18 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
     const txRef = collection(db, 'transactions');
     const q = query(
       txRef,
-      where('userId', '==', currentUid),
-      where('type', '==', 'deposit'),
-      orderBy('createdAt', 'desc')
+      where('userId', '==', currentUid)
     );
 
     const unsub = onSnapshot(
       q,
       (snap) => {
         const list: Transaction[] = [];
-        snap.forEach((d) => list.push(d.data() as Transaction));
+        snap.forEach((d) => {
+          const data = d.data() as Transaction;
+          if (data.type === 'deposit') list.push(data);
+        });
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setRecentDeposits(list);
       },
       (err) => {
@@ -124,40 +125,45 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
   const handleSubmitDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setDepositError(null);
     if (!depositAmount || depositAmount < selectedWallet.minDepositUsd) {
+      setDepositError(`Minimum deposit is $${selectedWallet.minDepositUsd} USD.`);
+      return;
+    }
+
+    const cleanTx = txHash.trim();
+    if (cleanTx.length < 12) {
+      setDepositError('Please paste the valid on-chain Transaction Hash / TXID after sending funds.');
+      return;
+    }
+
+    const currentUid = userProfile?.uid;
+    if (!currentUid || !auth.currentUser) {
+      setDepositError('Please sign in to submit a deposit confirmation.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const currentUid = userProfile?.uid || 'demo-investor-001';
       const res = await requestCryptoDeposit({
         userId: currentUid,
         amountUsd: depositAmount,
         cryptoWallet: selectedWallet,
-        txHash: txHash.trim(),
-        proofNote: `Initiated via Clean Deposit Terminal on ${selectedWallet.network}`,
+        txHash: cleanTx,
+        proofNote: `Submitted TXID ${cleanTx.slice(0, 14)}... for ${selectedWallet.network} confirmation`,
       });
 
-      // Auto-settle so the funds immediately show in real wallet and ledger
-      try {
-        await settleDepositWebhook(res.transaction.transactionId);
-      } catch (settleErr) {
-        console.warn('Auto-settle notice:', settleErr);
-      }
-
-      const newTx: Transaction = {
+      const pendingTx: Transaction = {
         ...res.transaction,
-        status: 'completed',
+        status: 'pending',
       };
-      setRecentDeposits((prev) => [newTx, ...prev.filter((t) => t.transactionId !== newTx.transactionId)]);
+      setRecentDeposits((prev) => [pendingTx, ...prev.filter((t) => t.transactionId !== pendingTx.transactionId)]);
 
-      // Trigger celebration
-      confetti({
-        particleCount: 90,
-        spread: 65,
-        origin: { y: 0.6 },
-        colors: ['#FFFFFF', '#EAEAEA', '#4ADE80', '#22C55E'],
+      triggerHurrayEffect({
+        badge: 'Hurray! Proof Submitted',
+        title: 'Deposit Queued for Verification',
+        subtitle: `Ref ${res.depositReference} · Balance will credit automatically once Admin / On-Chain Bot confirms ${cleanTx.slice(0, 10)}...`,
+        intensity: 'standard',
       });
 
       setSubmissionSuccess({
@@ -167,15 +173,10 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
         network: selectedWallet.network,
       });
 
-      // Refresh wallet balance from Firestore
-      if (refreshWallet) {
-        await refreshWallet();
-      }
-
       setTxHash('');
-      if (onSuccess) onSuccess();
-    } catch (err) {
+    } catch (err: unknown) {
       console.error('Error submitting deposit:', err);
+      setDepositError(err instanceof Error ? err.message : 'Unable to submit deposit proof.');
     } finally {
       setIsSubmitting(false);
     }
@@ -205,12 +206,12 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                     Deposit Funds
                   </h1>
-                  <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
-                    Instant Credit
+                  <span className="text-[10px] bg-amber-500/10 border border-amber-500/30 text-amber-300 font-semibold px-2 py-0.5 rounded-full">
+                    Verified Settlement
                   </span>
                 </div>
                 <p className="text-xs text-[#8E8E93] max-w-xl">
-                  Transfer cryptocurrency directly to your dedicated custody address. Inbound deposits are automatically reconciled with zero network surcharge.
+                  Transfer cryptocurrency directly to your dedicated custody address. Balances credit after Admin review and blockchain confirmation with zero network surcharge.
                 </p>
               </div>
 
@@ -428,10 +429,16 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                             className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                               tx.status === 'completed'
                                 ? 'bg-[#18261E] border border-[#234A31] text-[#4ADE80]'
+                                : tx.status === 'rejected'
+                                ? 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
                                 : 'bg-amber-500/10 border border-amber-500/30 text-amber-400'
                             }`}
                           >
-                            {tx.status === 'completed' ? 'Completed' : 'Confirming'}
+                            {tx.status === 'completed'
+                              ? 'Confirmed'
+                              : tx.status === 'rejected'
+                              ? 'Declined'
+                              : 'Pending Review'}
                           </span>
                         </td>
                         <td className="py-2.5 text-[11px] text-[#71717A]">
@@ -578,72 +585,84 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                 <div className="mt-3 bg-[#18181A] border border-[#26262B] rounded-xl p-3 text-xs text-[#A1A1AA] space-y-1">
                   <div className="flex items-center gap-1.5 text-white font-medium text-[11px]">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
-                    <span>Multi-Chain Reconciliation Active</span>
+                    <span>Blockchain &amp; Admin Confirmation Required</span>
                   </div>
                   <p className="text-[10px] sm:text-[11px] leading-relaxed text-[#8E8E93]">
                     • Send only <strong className="text-white">{selectedWallet.symbol}</strong> via the <strong className="text-white">{selectedWallet.network}</strong> network.<br />
-                    • Funds are automatically reconciled and credited to your Available Balance.<br />
+                    • Paste your valid TXID below. Funds credit only after Admin / Verification Node confirmation.<br />
                     • Minimum transfer: <strong className="text-white">${selectedWallet.minDepositUsd} USD</strong> equivalent.
                   </p>
                 </div>
               </div>
 
-              {/* Form: Optional TXID & Final Submit Button */}
+              {/* Form: Required TXID & Final Submit Button */}
               <form onSubmit={handleSubmitDeposit} className="space-y-3 pt-2.5 border-t border-[#1F1F24]">
+                {depositError && (
+                  <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{depositError}</span>
+                  </div>
+                )}
+
                 <div>
                   <label className="text-[11px] text-[#8E8E93] block mb-1 font-medium">
-                    Transaction Hash / TXID (Optional)
+                    Transaction Hash / TXID <span className="text-amber-400">*Required</span>
                   </label>
                   <input
                     type="text"
+                    required
+                    minLength={12}
                     value={txHash}
-                    onChange={(e) => setTxHash(e.target.value)}
-                    placeholder="Paste transaction hash or TXID after transfer"
+                    onChange={(e) => {
+                      setTxHash(e.target.value);
+                      setDepositError(null);
+                    }}
+                    placeholder="Paste on-chain transaction hash or TXID after transfer"
                     className="w-full bg-[#101012] border border-[#222226] focus:border-white rounded-xl px-3 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none font-mono transition"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  disabled={isSubmitting || depositAmount < selectedWallet.minDepositUsd}
+                  disabled={isSubmitting || depositAmount < selectedWallet.minDepositUsd || txHash.trim().length < 12}
                   className="w-full bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-3 px-4 rounded-xl text-xs sm:text-sm transition shadow-sm active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {isSubmitting ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Recording Deposit...</span>
+                      <span>Submitting Proof...</span>
                     </>
                   ) : (
                     <>
                       <CheckCircle2 className="w-4 h-4 text-[#16A34A]" />
-                      <span>I Have Sent ${depositAmount.toLocaleString()} {selectedWallet.symbol}</span>
+                      <span>Submit Proof (${depositAmount.toLocaleString()} {selectedWallet.symbol})</span>
                     </>
                   )}
                 </button>
               </form>
 
-              {/* Success Notification Banner */}
+              {/* Pending Confirmation Notification Banner */}
               {submissionSuccess && (
-                <div className="bg-[#142318] border border-[#234A31] rounded-2xl p-3.5 animate-in fade-in zoom-in-95 duration-200">
+                <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-3.5 animate-in fade-in zoom-in-95 duration-200">
                   <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-[#4ADE80] shrink-0 mt-0.5" />
+                    <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                     <div className="flex-1">
-                      <h4 className="text-xs sm:text-sm font-semibold text-white">Deposit Inbound Registered!</h4>
-                      <p className="text-[11px] text-[#86EFAC] mt-0.5 font-mono">
+                      <h4 className="text-xs sm:text-sm font-semibold text-white">Deposit Proof Queued — Awaiting Confirmation</h4>
+                      <p className="text-[11px] text-amber-300 mt-0.5 font-mono">
                         Reference: <strong>{submissionSuccess.reference}</strong>
                       </p>
-                      <p className="text-[10px] text-[#A1A1AA] mt-1">
-                        ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} deposit has been credited to your available balance.
+                      <p className="text-[10px] text-[#D4D4D8] mt-1">
+                        Your ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} ({submissionSuccess.network}) proof is under review. Your balance will update automatically once verified by an administrator or our blockchain settlement node.
                       </p>
                       
                       <div className="mt-2.5 flex items-center gap-2">
                         {setActiveTab && (
                           <button
                             type="button"
-                            onClick={() => setActiveTab('plans')}
-                            className="bg-[#234A31] hover:bg-[#2F5E3E] text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1"
+                            onClick={() => setActiveTab('transactions')}
+                            className="bg-[#27272B] hover:bg-[#323238] text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1"
                           >
-                            <span>Explore 5% Daily Plans</span>
+                            <span>Track Deposit Status</span>
                             <ArrowRight className="w-3 h-3" />
                           </button>
                         )}
@@ -656,9 +675,9 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                               scrollContainerRef.current.scrollTop = 0;
                             }
                           }}
-                          className="text-[11px] text-[#86EFAC] hover:text-white px-2 py-1 transition cursor-pointer"
+                          className="text-[11px] text-[#D4D4D8] hover:text-white px-2 py-1 transition cursor-pointer"
                         >
-                          Make Another Deposit
+                          Back to Deposits
                         </button>
                       </div>
                     </div>

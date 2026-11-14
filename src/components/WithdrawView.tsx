@@ -13,15 +13,14 @@ import {
   Layers,
   ArrowDownLeft,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
-  OFFICIAL_CRYPTO_WALLETS,
   requestWithdrawal,
   roundCurrency,
 } from '../services/financialEngine.ts';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { CryptoWalletInfo, WithdrawalRequest } from '../types/index.ts';
 import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
 
@@ -77,13 +76,14 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
     if (!currentUid || !auth.currentUser) return;
 
     const wdRef = collection(db, 'withdrawalRequests');
-    const qWd = query(wdRef, where('userId', '==', currentUid), orderBy('requestedAt', 'desc'));
+    const qWd = query(wdRef, where('userId', '==', currentUid));
 
     const unsub = onSnapshot(
       qWd,
       (snap) => {
         const list: WithdrawalRequest[] = [];
         snap.forEach((d) => list.push(d.data() as WithdrawalRequest));
+        list.sort((a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime());
         setRecentWithdrawals(list);
       },
       (err) => {
@@ -159,11 +159,11 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
 
       setSubmissionReceipt(res);
 
-      confetti({
-        particleCount: 80,
-        spread: 60,
-        origin: { y: 0.6 },
-        colors: ['#FFFFFF', '#4ADE80', '#38BDF8'],
+      triggerHurrayEffect({
+        badge: 'Hurray! Payout Queued',
+        title: `$${withdrawAmount.toLocaleString()} Withdrawal Submitted`,
+        subtitle: `Settlement request dispatched to ${selectedAsset.symbol} (${selectedAsset.network}).`,
+        intensity: 'grand',
       });
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to submit withdrawal request.');

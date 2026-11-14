@@ -2,6 +2,14 @@ export type UserRole = 'investor' | 'admin';
 export type AccountStatus = 'active' | 'suspended' | 'pending';
 export type KYCStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
 
+export interface UserPinConfig {
+  enabled: boolean;
+  hash: string;
+  salt: string;
+  autoLockMinutes: number;
+  updatedAt: string;
+}
+
 export interface UserProfile {
   uid: string;
   fullName: string;
@@ -23,6 +31,8 @@ export interface UserProfile {
   referredByUid?: string;
   referredTier2Uid?: string;
   referredTier3Uid?: string;
+  pinConfig?: UserPinConfig;
+  defaultPayoutRail?: string;
 }
 
 export interface Wallet {
@@ -33,6 +43,7 @@ export interface Wallet {
   totalDeposited: number;
   totalWithdrawn: number;
   updatedAt: string;
+  lastSettledInvestmentId?: string;
 }
 
 export type PlanRiskLevel = 'low' | 'moderate' | 'institutional_grade' | 'high';
@@ -129,6 +140,8 @@ export interface Investment {
   maturityDate: string;
   lastPayoutDate?: string;
   nextPayoutDate?: string;
+  startAt?: unknown;
+  nextPayoutAt?: unknown;
   status: InvestmentStatus;
   createdAt: string;
   settledAt?: string;

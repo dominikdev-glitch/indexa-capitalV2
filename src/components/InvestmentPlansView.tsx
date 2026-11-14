@@ -11,13 +11,13 @@ import {
   Layers,
   Calculator,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { InvestmentPlan } from '../types/index.ts';
 import {
-  ALL_INVESTMENT_PLANS,
+  DEFAULT_PLANS,
   calculateInvestmentReturn,
   createInvestmentPosition,
   roundCurrency,
@@ -33,16 +33,15 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
   selectedPlanIdToOpen,
 }) => {
   const { wallet, userProfile } = useAuth();
-  const [plans, setPlans] = useState<InvestmentPlan[]>(ALL_INVESTMENT_PLANS);
-  const [planCategory, setPlanCategory] = useState<'all' | 'quantum' | 'daily5'>('all');
+  const [plans, setPlans] = useState<InvestmentPlan[]>(DEFAULT_PLANS);
   const [selectedPlan, setSelectedPlan] = useState<InvestmentPlan | null>(null);
-  const [investmentAmount, setInvestmentAmount] = useState<number>(500);
+  const [investmentAmount, setInvestmentAmount] = useState<number>(50);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Load plans from Firestore
+  // Load plans from Firestore (filtering out any legacy non-official quantum plans)
   useEffect(() => {
     const plansRef = collection(db, 'investmentPlans');
     const unsub = onSnapshot(
@@ -50,8 +49,16 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
       (snap) => {
         if (!snap.empty) {
           const loaded: InvestmentPlan[] = [];
-          snap.forEach((d) => loaded.push(d.data() as InvestmentPlan));
-          setPlans(loaded);
+          snap.forEach((d) => {
+            const data = d.data() as InvestmentPlan;
+            if (!data.planId.startsWith('plan-quantum-')) {
+              loaded.push(data);
+            }
+          });
+          if (loaded.length > 0) {
+            loaded.sort((a, b) => a.minimumAmount - b.minimumAmount);
+            setPlans(loaded);
+          }
         }
       },
       (err) => {
@@ -118,13 +125,14 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
         amount: investmentAmount,
       });
 
-      confetti({
-        particleCount: 80,
-        spread: 60,
-        origin: { y: 0.6 },
+      triggerHurrayEffect({
+        badge: 'Hurray! Plan Activated',
+        title: `${selectedPlan.name} Is Now Live`,
+        subtitle: `$${investmentAmount.toLocaleString()} allocated · Earning ${selectedPlan.dailyRate}% daily across ${selectedPlan.cyclesTotal} cycles.`,
+        intensity: 'grand',
       });
 
-      setSuccessMessage(`${selectedPlan.name} activated successfully! Daily 5% returns will start accruing.`);
+      setSuccessMessage(`${selectedPlan.name} activated successfully! Daily ${selectedPlan.dailyRate}% returns will start accruing.`);
       setTimeout(() => {
         setSelectedPlan(null);
         onSuccess();
@@ -168,51 +176,11 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
             </span>
           </div>
         </div>
-
-        {/* Plan Category Filter */}
-        <div className="flex items-center gap-2 mt-3 pt-3 border-t border-[#1F1F24]">
-          <button
-            onClick={() => setPlanCategory('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              planCategory === 'all'
-                ? 'bg-white text-[#111113] shadow-sm'
-                : 'bg-[#101012] text-[#8E8E93] hover:text-white border border-[#242428]'
-            }`}
-          >
-            All Plans ({plans.length})
-          </button>
-          <button
-            onClick={() => setPlanCategory('daily5')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              planCategory === 'daily5'
-                ? 'bg-white text-[#111113] shadow-sm'
-                : 'bg-[#101012] text-[#8E8E93] hover:text-white border border-[#242428]'
-            }`}
-          >
-            5% Daily Plans (10D - 40D)
-          </button>
-          <button
-            onClick={() => setPlanCategory('quantum')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-              planCategory === 'quantum'
-                ? 'bg-white text-[#111113] shadow-sm'
-                : 'bg-[#101012] text-[#8E8E93] hover:text-white border border-[#242428]'
-            }`}
-          >
-            Quantum Yield Plans
-          </button>
-        </div>
       </div>
 
-      {/* Plans Grid (Natural full height) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
-        {plans
-          .filter((p) => {
-            if (planCategory === 'quantum') return p.planId.includes('quantum');
-            if (planCategory === 'daily5') return !p.planId.includes('quantum');
-            return true;
-          })
-          .map((plan) => {
+      {/* Plans Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 items-stretch">
+        {plans.map((plan) => {
           const isVip = plan.isUnlimitedMax || plan.name.includes('VIP');
           const isLite = plan.name.includes('LITE');
           const isStandard = plan.name.includes('STANDARD');
@@ -222,19 +190,21 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
             <div
               key={plan.planId}
               onClick={() => handleOpenPlanModal(plan)}
-              className={`bg-[#141416] border rounded-xl p-3 sm:p-4 flex flex-col justify-between min-h-[200px] sm:min-h-[220px] transition relative overflow-hidden group cursor-pointer active:scale-[0.98] hover:shadow-lg ${
+              className={`border rounded-2xl p-4 sm:p-5 flex flex-col justify-between min-h-[220px] transition relative overflow-hidden group cursor-pointer active:scale-[0.98] hover:shadow-lg ${
                 isVip
-                  ? 'border-amber-500/50 hover:border-amber-400 bg-gradient-to-br from-[#181d2c] via-[#141416] to-[#1a1505]'
+                  ? 'border-[#94651F]/70 hover:border-[#CF9234] bg-gradient-to-br from-[#38250B] via-[#271822] to-[#121218]'
                   : isPro
-                  ? 'border-purple-500/40 hover:border-purple-400 bg-gradient-to-br from-[#17142b] to-[#141416]'
+                  ? 'border-[#5D38A8]/70 hover:border-[#855CE0] bg-gradient-to-br from-[#27154A] via-[#182042] to-[#11131A]'
                   : isStandard
-                  ? 'border-blue-500/40 hover:border-blue-400 bg-gradient-to-br from-[#0e1c36] to-[#141416]'
-                  : 'border-[#2E2E34] hover:border-sky-400 bg-gradient-to-br from-[#0c221a] to-[#141416]'
+                  ? 'border-[#257369]/65 hover:border-[#3AB0A0] bg-gradient-to-br from-[#0C2C2A] via-[#112238] to-[#11131A]'
+                  : isLite
+                  ? 'border-[#335CAD]/70 hover:border-[#5687EB] bg-gradient-to-br from-[#0F254E] via-[#1B1D42] to-[#11131D]'
+                  : 'border-[#2D4B82]/65 hover:border-[#4975C4] bg-gradient-to-br from-[#12223D] via-[#181A2E] to-[#111318]'
               }`}
             >
-              {/* VIP / Highlight corner badge */}
+              {/* VIP highlight label */}
               {isVip && (
-                <div className="absolute top-0 right-0 bg-amber-500 text-[#101012] font-bold text-[8px] sm:text-[9px]  px-2 py-0.5 rounded-bl uppercase tracking-tight">
+                <div className="absolute top-0 right-0 bg-amber-500 text-[#101012] font-bold text-[9px] px-2.5 py-0.5 rounded-bl-lg uppercase tracking-tight">
                   VIP
                 </div>
               )}
@@ -242,37 +212,40 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
               {/* Card Header */}
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1">
-                  <h3 className="text-xs sm:text-sm font-bold text-white  truncate">
-                    {plan.name.replace(' PLAN', '')}
+                  <h3 className="text-sm font-bold text-white truncate">
+                    {plan.name}
                   </h3>
-                  <span className="text-[9px] sm:text-[10px]  text-[#8E8E93] bg-[#1C1C1F] px-1.5 py-0.2 rounded shrink-0">
+                  <span className="text-[11px] font-mono text-[#D4D4D8] shrink-0">
                     {plan.durationDays}D
                   </span>
                 </div>
-                <span className="text-[9px] sm:text-[10px] text-[#8E8E93]  block truncate">
-                  Paid {plan.cyclesTotal}x
+                <span className="text-[11px] text-[#A1A1AA] block truncate">
+                  Paid {plan.cyclesTotal} times · {plan.dailyRate}% ROI each time
                 </span>
               </div>
 
-              {/* Center Focal Point: 5% Daily & Total ROI */}
-              <div className="text-center my-auto py-1">
-                <div className="flex items-baseline justify-center gap-0.5">
-                  <span className="text-2xl sm:text-3xl font-black  text-[#EAEAEA] tracking-tight">
-                    5%
+              {/* Center Focal Point */}
+              <div className="text-center my-auto py-3">
+                <div className="flex items-baseline justify-center gap-1">
+                  <span className="text-3xl font-black font-mono tabular-nums text-white tracking-tight">
+                    {plan.dailyRate}%
                   </span>
-                  <span className="text-[9px] sm:text-[10px]  text-[#8E8E93] font-semibold uppercase">
+                  <span className="text-[10px] text-[#A1A1AA] font-semibold uppercase">
                     DAILY
                   </span>
                 </div>
-                <div className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-sky-500/15 border border-[#2E2E34] text-white  text-[9px] sm:text-[10px] font-bold">
-                  +{plan.totalRoiPercent}% ROI
+                <div className="text-xs font-mono font-semibold text-[#4ADE80] mt-1">
+                  +{plan.totalRoiPercent}% Total Net Profit
                 </div>
               </div>
 
               {/* Card Footer: Range & Select CTA */}
               <div>
-                <div className="text-center text-[10px] sm:text-[11px]  text-[#D4D4D8] mb-1.5 truncate">
-                  ${plan.minimumAmount >= 1000 ? `${plan.minimumAmount / 1000}k` : plan.minimumAmount} - {plan.isUnlimitedMax ? '∞' : plan.maximumAmount >= 1000 ? `$${Math.round(plan.maximumAmount / 1000)}k` : `$${plan.maximumAmount}`}
+                <div className="flex justify-between text-[11px] font-mono tabular-nums text-[#D4D4D8] mb-3 pt-2.5 border-t border-white/10">
+                  <span>Min ${plan.minimumAmount.toLocaleString()}</span>
+                  <span>
+                    Max {plan.isUnlimitedMax ? 'Unlimited' : `$${plan.maximumAmount.toLocaleString()}`}
+                  </span>
                 </div>
 
                 <button
@@ -281,18 +254,18 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
                     e.stopPropagation();
                     handleOpenPlanModal(plan);
                   }}
-                  className={`w-full py-1.5 sm:py-2 rounded  text-[10px] sm:text-xs font-bold transition flex items-center justify-center gap-1 shadow-sm ${
+                  className={`w-full py-2 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer ${
                     isVip
                       ? 'bg-amber-600 hover:bg-amber-500 text-white'
                       : isPro
                       ? 'bg-purple-600 hover:bg-purple-500 text-white'
                       : isStandard
-                      ? 'bg-blue-600 hover:bg-blue-500 text-white'
-                      : 'bg-[#EAEAEA] text-[#111113] hover:bg-sky-500 text-white'
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'bg-blue-600 hover:bg-blue-500 text-white'
                   }`}
                 >
-                  <span>Select</span>
-                  <ArrowRight className="w-3 h-3" />
+                  <span>Select Plan</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -307,7 +280,7 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
             <div className="flex items-center justify-between border-b border-[#242428] pb-3 mb-4">
               <div>
                 <span className="text-[10px] text-[#EAEAEA]  uppercase">
-                  {selectedPlan.durationDays}-Day Cycle • 5% Daily ROI
+                  {selectedPlan.durationDays}-Day Cycle • {selectedPlan.dailyRate}% Daily ROI
                 </span>
                 <h3 className="text-base font-bold text-white ">{selectedPlan.name}</h3>
               </div>
@@ -417,11 +390,11 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
                     <Calculator className="w-3.5 h-3.5" />
                     Profit Breakdown Engine
                   </span>
-                  <span className="text-white">5% Daily ROI</span>
+                  <span className="text-white">{selectedPlan.dailyRate}% Daily ROI</span>
                 </div>
 
                 <div className="flex justify-between">
-                  <span className="text-[#8E8E93]">Daily Return (5%):</span>
+                  <span className="text-[#8E8E93]">Daily Return ({selectedPlan.dailyRate}%):</span>
                   <span className="font-bold text-[#EAEAEA]">+${calculated.dailyProfit.toLocaleString()} / day</span>
                 </div>
                 <div className="flex justify-between">
@@ -453,7 +426,7 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
                   className="mt-0.5 rounded bg-[#101012] border-slate-700 text-sky-500 focus:ring-0"
                 />
                 <span>
-                  I confirm allocation of ${investmentAmount.toLocaleString()} into {selectedPlan.name} on Indexacapitaltrades.com. Daily 5% returns will be distributed for {selectedPlan.cyclesTotal} cycles.
+                  I confirm allocation of ${investmentAmount.toLocaleString()} into {selectedPlan.name} on Indexacapitaltrades.com. Daily {selectedPlan.dailyRate}% returns will be distributed for {selectedPlan.cyclesTotal} cycles.
                 </span>
               </label>
 
@@ -470,10 +443,10 @@ export const InvestmentPlansView: React.FC<InvestmentPlansViewProps> = ({
                   type="button"
                   disabled={isSubmitting || isInsufficient || isBelowMin || isAboveMax || !agreedToTerms}
                   onClick={handleExecuteInvestment}
-                  className={`w-2/3 py-2.5 rounded  font-semibold transition flex items-center justify-center gap-2 ${
+                  className={`w-2/3 py-2.5 rounded-xl font-semibold transition flex items-center justify-center gap-2 cursor-pointer ${
                     isSubmitting || isInsufficient || isBelowMin || isAboveMax || !agreedToTerms
-                      ? 'bg-slate-800 text-[#71717A] cursor-not-allowed border border-slate-700'
-                      : 'bg-[#EAEAEA] text-[#111113] hover:bg-sky-500 text-white shadow-lg shadow-sky-600/20'
+                      ? 'bg-[#1C1C22] text-[#71717A] cursor-not-allowed border border-[#242428]'
+                      : 'bg-[#EAEAEA] hover:bg-white text-[#111113] shadow-lg'
                   }`}
                 >
                   {isSubmitting ? (

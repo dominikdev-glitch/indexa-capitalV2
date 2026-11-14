@@ -21,11 +21,20 @@ import { LandingView } from './components/LandingView.tsx';
 import { PublicPagesView, PublicPageId } from './components/PublicPagesView.tsx';
 import { AuthPage, AuthMode } from './components/AuthPage.tsx';
 import { NotificationsDrawer } from './components/NotificationsDrawer.tsx';
+import { CelebrationToast } from './components/CelebrationToast.tsx';
+import { OfflineIndicator } from './components/PWAInstallButton.tsx';
+import { PinLockOverlay } from './components/PinLockOverlay.tsx';
 import { Investment } from './types/index.ts';
 import { extractReferralCodeFromUrl, savePendingReferralCode } from './utils/referral.ts';
+import {
+  resolveEffectivePinConfig,
+  shouldLockForInactivity,
+  recordUserActivity,
+  setDeviceLockFlag,
+} from './utils/pinLock.ts';
 
 function AppContent() {
-  const { loading, firebaseUser } = useAuth();
+  const { loading, firebaseUser, userProfile, logout } = useAuth();
   const [initialUrlRef] = useState<string>(() => {
     const urlCode = extractReferralCodeFromUrl();
     if (urlCode) {
@@ -38,8 +47,18 @@ function AppContent() {
     if (typeof window !== 'undefined' && window.location.pathname === '/auth') {
       return 'auth';
     }
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      return 'admin';
+    }
     if (initialUrlRef) {
       return 'auth';
+    }
+    try {
+      if (typeof window !== 'undefined' && localStorage.getItem('indexa_persistent_uid')) {
+        return 'dashboard';
+      }
+    } catch {
+      // Ignore storage access errors
     }
     return 'landing';
   });
@@ -48,9 +67,99 @@ function AppContent() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [selectedPlanIdToOpen, setSelectedPlanIdToOpen] = useState<string | null>(null);
   const [selectedInvestmentForContract, setSelectedInvestmentForContract] = useState<Investment | null>(null);
+  const [isPinLocked, setIsPinLocked] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
+  const wasSignedInRef = useRef(false);
+  const lastActivityWriteRef = useRef(0);
+
+  const effectivePinConfig = firebaseUser
+    ? resolveEffectivePinConfig(firebaseUser.uid, userProfile?.pinConfig)
+    : null;
+
+  // Never show Landing Page or Auth screen once signed in; only return to Landing on explicit logout
+  useEffect(() => {
+    if (loading) return;
+
+    if (firebaseUser) {
+      wasSignedInRef.current = true;
+      if (activeTab === 'landing' || activeTab === 'auth') {
+        setActiveTab(postAuthTab && postAuthTab !== 'landing' && postAuthTab !== 'auth' ? postAuthTab : 'dashboard');
+      }
+    } else {
+      setIsPinLocked(false);
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+        window.history.replaceState({}, '', '/');
+      }
+      if (wasSignedInRef.current) {
+        wasSignedInRef.current = false;
+        setActiveTab('landing');
+      } else if (
+        activeTab !== 'landing' &&
+        activeTab !== 'auth' &&
+        !['about', 'roadmap', 'referral-partner', 'privacy', 'terms'].includes(activeTab)
+      ) {
+        setActiveTab('landing');
+      }
+    }
+  }, [loading, firebaseUser, activeTab, postAuthTab]);
+
+  // 15-Minute Inactivity PIN Guard & Activity Tracker
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid || !effectivePinConfig?.enabled) {
+      setIsPinLocked(false);
+      return;
+    }
+
+    const evaluateLock = () => {
+      if (shouldLockForInactivity(uid, effectivePinConfig)) {
+        setDeviceLockFlag(uid, true);
+        setIsPinLocked(true);
+      }
+    };
+
+    evaluateLock();
+
+    const handleLockNow = () => {
+      setDeviceLockFlag(uid, true);
+      setIsPinLocked(true);
+    };
+
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        evaluateLock();
+      }
+    };
+
+    const handleActivity = () => {
+      if (isPinLocked) return;
+      const now = Date.now();
+      if (now - lastActivityWriteRef.current >= 15_000) {
+        lastActivityWriteRef.current = now;
+        recordUserActivity(uid, now);
+      }
+    };
+
+    const interval = setInterval(evaluateLock, 10_000);
+    window.addEventListener('indexa:lock-now', handleLockNow);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('scroll', handleActivity, { passive: true });
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('indexa:lock-now', handleLockNow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('scroll', handleActivity);
+    };
+  }, [firebaseUser?.uid, effectivePinConfig, isPinLocked]);
 
   useEffect(() => {
     if (mainRef.current) {
@@ -97,11 +206,11 @@ function AppContent() {
 
   if (loading) {
     return (
-      <div className="h-[100dvh] w-full bg-[#0A0A0B] flex items-center justify-center font-sans text-xs text-[#8E8E93]">
+      <div className="h-[100dvh] w-full bg-[#0A0A0B] flex items-center justify-center font-sans text-xs text-[#8E8E93] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
         <div className="text-center space-y-3">
           <div className="w-9 h-9 border-2 border-[#2E2E34] border-t-white rounded-full animate-spin mx-auto" />
           <p className="text-white text-base font-bold tracking-tight">Indexa Capital</p>
-          <p className="text-[#8E8E93] text-[10px]">Multi-Chain Wealth & Term Yield</p>
+          <p className="text-[#8E8E93] text-[10px]">Multi-Chain Wealth &amp; Term Yield</p>
         </div>
       </div>
     );
@@ -115,7 +224,8 @@ function AppContent() {
     'terms',
   ];
 
-  if (activeTab === 'landing') {
+  // Landing Page is shown strictly to logged-out visitors
+  if (!firebaseUser && activeTab === 'landing') {
     return (
       <div className="min-h-screen w-full bg-[#000000] text-[#F4F4F5] selection:bg-white/20 selection:text-white">
         <LandingView
@@ -130,41 +240,76 @@ function AppContent() {
           }}
           onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
         />
+        <OfflineIndicator />
       </div>
     );
   }
 
-  if (publicPages.includes(activeTab as PublicPageId)) {
+  if (!firebaseUser && publicPages.includes(activeTab as PublicPageId)) {
     return (
-      <PublicPagesView
-        page={activeTab as PublicPageId}
-        onNavigatePage={(tab) => {
-          if (tab === 'auth') {
-            handleOpenAuth('login', 'dashboard');
-          } else {
-            setActiveTab(tab);
-          }
-        }}
-        onEnterApp={handleEnterApp}
-        onOpenPlans={(planId) => handleOpenInvest(planId)}
-        onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
-      />
+      <>
+        <PublicPagesView
+          page={activeTab as PublicPageId}
+          onNavigatePage={(tab) => {
+            if (tab === 'auth') {
+              handleOpenAuth('login', 'dashboard');
+            } else {
+              setActiveTab(tab);
+            }
+          }}
+          onEnterApp={handleEnterApp}
+          onOpenPlans={(planId) => handleOpenInvest(planId)}
+          onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
-  if (activeTab === 'auth' || !firebaseUser) {
+  if (!firebaseUser || activeTab === 'auth') {
     return (
-      <AuthPage
-        initialMode={authMode}
-        onSuccess={() => setActiveTab(postAuthTab || 'dashboard')}
-        onNavigatePage={(tab) => {
-          if (tab === 'auth') {
-            setActiveTab('auth');
-          } else {
-            setActiveTab(tab);
-          }
-        }}
-      />
+      <>
+        <AuthPage
+          initialMode={authMode}
+          onSuccess={() => setActiveTab(postAuthTab || 'dashboard')}
+          onNavigatePage={(tab) => {
+            if (tab === 'auth') {
+              setActiveTab('auth');
+            } else {
+              setActiveTab(tab);
+            }
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  if (activeTab === 'admin') {
+    return (
+      <>
+        <AdminView onNavigate={setActiveTab} />
+        <CelebrationToast />
+        <OfflineIndicator />
+        {isPinLocked && effectivePinConfig?.enabled && (
+          <PinLockOverlay
+            userEmail={userProfile?.email || firebaseUser.email || undefined}
+            userName={userProfile?.fullName}
+            pinConfig={effectivePinConfig}
+            onUnlock={() => {
+              if (firebaseUser?.uid) {
+                setDeviceLockFlag(firebaseUser.uid, false);
+                recordUserActivity(firebaseUser.uid);
+              }
+              setIsPinLocked(false);
+            }}
+            onSignOut={async () => {
+              setIsPinLocked(false);
+              await logout();
+            }}
+          />
+        )}
+      </>
     );
   }
 
@@ -180,9 +325,9 @@ function AppContent() {
         onToggleSidebar={() => setSidebarOpen(true)}
       />
 
-      {/* Main Body with Clean Centered Layout (Matching Reference Screenshot) */}
+      {/* Main Body */}
       <div className="flex-1 min-h-0 flex max-w-7xl w-full mx-auto overflow-hidden relative">
-        <main ref={mainRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto flex flex-col px-3 sm:px-6 pt-2 sm:pt-4 pb-16 sm:pb-18 w-full">
+        <main ref={mainRef} className="flex-1 min-h-0 min-w-0 overflow-y-auto flex flex-col px-3 sm:px-6 pt-2 sm:pt-4 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(5rem+env(safe-area-inset-bottom,0px))] w-full">
           {activeTab === 'dashboard' && (
             <DashboardView
               onOpenDeposit={handleOpenDeposit}
@@ -253,12 +398,10 @@ function AppContent() {
               onOpenWithdraw={handleOpenWithdraw}
             />
           )}
-
-          {activeTab === 'admin' && <AdminView onNavigate={setActiveTab} />}
         </main>
       </div>
 
-      {/* Slideout Sidebar Drawer for Full Operations */}
+      {/* Slideout Sidebar Drawer */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 flex animate-in fade-in duration-200">
           <div
@@ -278,7 +421,7 @@ function AppContent() {
         </div>
       )}
 
-      {/* Below Navigation (Visible on all screens matching Halden reference) */}
+      {/* Bottom Navigation */}
       <BottomNav
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -290,6 +433,32 @@ function AppContent() {
         isOpen={notificationsOpen}
         onClose={() => setNotificationsOpen(false)}
       />
+
+      {/* Global Hurray Celebration Banner */}
+      <CelebrationToast />
+
+      {/* Offline Status Pill */}
+      <OfflineIndicator />
+
+      {/* 15-Minute Inactivity PIN Lock Screen */}
+      {isPinLocked && effectivePinConfig?.enabled && (
+        <PinLockOverlay
+          userEmail={userProfile?.email || firebaseUser.email || undefined}
+          userName={userProfile?.fullName}
+          pinConfig={effectivePinConfig}
+          onUnlock={() => {
+            if (firebaseUser?.uid) {
+              setDeviceLockFlag(firebaseUser.uid, false);
+              recordUserActivity(firebaseUser.uid);
+            }
+            setIsPinLocked(false);
+          }}
+          onSignOut={async () => {
+            setIsPinLocked(false);
+            await logout();
+          }}
+        />
+      )}
     </div>
   );
 }

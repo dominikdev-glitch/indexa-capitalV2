@@ -13,18 +13,16 @@ import {
   QrCode,
   Zap,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { Transaction, CryptoWalletInfo } from '../types/index.ts';
 import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
-  settleDepositWebhook,
   requestWithdrawal,
-  roundCurrency,
 } from '../services/financialEngine.ts';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
 
 interface WalletViewProps {
@@ -102,13 +100,14 @@ export const WalletView: React.FC<WalletViewProps> = ({
     }
 
     const txRef = collection(db, 'transactions');
-    const q = query(txRef, where('userId', '==', currentUid), orderBy('createdAt', 'desc'));
+    const q = query(txRef, where('userId', '==', currentUid));
 
     const unsub = onSnapshot(
       q,
       (snap) => {
         const list: Transaction[] = [];
         snap.forEach((d) => list.push(d.data() as Transaction));
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setTransactions(list);
       },
       (err) => {
@@ -127,6 +126,13 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   const handleInitiateDeposit = async () => {
     if (!currentUid) return;
+    if (depositTxHash.trim().length < 12) {
+      setFeedbackMessage({
+        type: 'error',
+        text: 'Please transfer funds first and enter a valid blockchain TXID (at least 12 characters).',
+      });
+      return;
+    }
     setIsSubmitting(true);
     setFeedbackMessage(null);
     try {
@@ -134,41 +140,20 @@ export const WalletView: React.FC<WalletViewProps> = ({
         userId: currentUid,
         amountUsd: depositAmountUsd,
         cryptoWallet: selectedCrypto,
-        txHash: depositTxHash,
+        txHash: depositTxHash.trim(),
       });
       setActiveDepositData({
         transactionId: res.transaction.transactionId,
         reference: res.depositReference,
       });
+      triggerHurrayEffect({
+        badge: 'Hurray! Proof Submitted',
+        title: `Deposit ${res.depositReference} Queued`,
+        subtitle: `$${depositAmountUsd.toLocaleString()} (${selectedCrypto.symbol}) is awaiting on-chain & admin verification.`,
+        intensity: 'standard',
+      });
     } catch (err: any) {
       setFeedbackMessage({ type: 'error', text: err.message || 'Deposit initiation failed' });
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSimulateOnChainClearing = async () => {
-    if (!activeDepositData) return;
-    setIsSubmitting(true);
-    try {
-      await settleDepositWebhook(activeDepositData.transactionId, depositTxHash || `0x${Math.random().toString(36).substring(2, 14)}`);
-      confetti({
-        particleCount: 70,
-        spread: 60,
-        origin: { y: 0.6 },
-      });
-      setFeedbackMessage({
-        type: 'success',
-        text: `Deposit Confirmed: $${depositAmountUsd.toLocaleString()} successfully credited to your available balance.`,
-      });
-      setTimeout(() => {
-        setActiveDepositData(null);
-        setDepositModalOpen(false);
-        setFeedbackMessage(null);
-        setDepositTxHash('');
-      }, 1500);
-    } catch (err: any) {
-      setFeedbackMessage({ type: 'error', text: err.message || 'Settlement error' });
     } finally {
       setIsSubmitting(false);
     }
@@ -207,10 +192,11 @@ export const WalletView: React.FC<WalletViewProps> = ({
         cryptoNetwork: withdrawCrypto.network,
       });
 
-      confetti({
-        particleCount: 50,
-        spread: 45,
-        origin: { y: 0.7 },
+      triggerHurrayEffect({
+        badge: 'Hurray! Payout Queued',
+        title: `Withdrawal of $${withdrawAmount.toLocaleString()} Submitted`,
+        subtitle: `Dispatched to compliance node for ${withdrawCrypto.symbol} (${withdrawCrypto.network}).`,
+        intensity: 'grand',
       });
 
       setFeedbackMessage({
@@ -509,16 +495,17 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   ))}
                 </div>
 
-                {/* Optional TXID */}
+                {/* Required TXID */}
                 <div>
                   <label className="text-[#D4D4D8] block mb-1 ">
-                    Transaction Hash / TXID (Optional)
+                    Blockchain Transaction Hash / TXID (Required)
                   </label>
                   <input
                     type="text"
+                    required
                     value={depositTxHash}
                     onChange={(e) => setDepositTxHash(e.target.value)}
-                    placeholder="Enter on-chain transaction ID if already sent"
+                    placeholder="Paste confirmed on-chain TXID (min. 12 characters)"
                     className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded p-2.5 text-white  text-base focus:outline-none"
                   />
                 </div>
@@ -540,25 +527,19 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={isSubmitting || depositAmountUsd < 50}
+                    disabled={isSubmitting || depositAmountUsd < 50 || depositTxHash.trim().length < 12}
                     onClick={handleInitiateDeposit}
-                    className="w-2/3 bg-[#EAEAEA] text-[#111113] hover:bg-sky-500 text-white  font-semibold py-2.5 rounded transition shadow-md shadow-sky-600/20"
+                    className="w-2/3 bg-[#EAEAEA] text-[#111113] hover:bg-white disabled:opacity-50 font-semibold py-2.5 rounded transition shadow-md"
                   >
-                    {isSubmitting ? 'Registering Order...' : 'Confirm Deposit Details'}
+                    {isSubmitting ? 'Registering Proof...' : 'Submit Deposit Proof'}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="p-3 bg-[#222226] border border-[#2E2E34] rounded text-white text-xs">
-                  Deposit order registered! Send <strong>${depositAmountUsd.toLocaleString()} USD</strong> equivalent in {selectedCrypto.name} to the address below.
+                <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded text-amber-200 text-xs">
+                  Deposit proof registered! Your transfer of <strong>${depositAmountUsd.toLocaleString()} USD</strong> ({selectedCrypto.name}) is awaiting verification by our custody node and admin desk before crediting.
                 </div>
-
-                <QRCodeDisplay
-                  value={selectedCrypto.address}
-                  network={selectedCrypto.network}
-                  label={`Send exactly to this ${selectedCrypto.network} Address`}
-                />
 
                 <div className="bg-[#101012] border border-[#242428] rounded p-3 space-y-2 text-[#D4D4D8]">
                   <div className="flex justify-between items-center py-1 border-b border-[#242428]">
@@ -569,31 +550,51 @@ export const WalletView: React.FC<WalletViewProps> = ({
                     <span className="text-[#8E8E93]">Asset & Network:</span>
                     <span className="text-white font-semibold">{selectedCrypto.name} ({selectedCrypto.network})</span>
                   </div>
+                  <div className="flex justify-between items-center py-1 border-b border-[#242428]">
+                    <span className="text-[#8E8E93]">Submitted TXID:</span>
+                    <span className="text-white font-mono text-[10px] truncate max-w-[200px]">{depositTxHash}</span>
+                  </div>
                   <div className="flex justify-between items-center py-1">
-                    <span className="text-[#8E8E93]">Confirmations Required:</span>
-                    <span className="text-white">{selectedCrypto.confirmationsNeeded} Block Confirmations</span>
+                    <span className="text-[#8E8E93]">Settlement Status:</span>
+                    <span className="text-amber-400 font-semibold">Pending Admin / On-Chain Confirmation</span>
                   </div>
                 </div>
 
-                {/* Instant Simulation Tool */}
-                <div className="p-3 bg-blue-950/20 border border-blue-900/40 rounded space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-blue-300 font-semibold text-[11px] flex items-center gap-1">
-                      <Zap className="w-3.5 h-3.5" />
-                      Blockchain Confirmation Simulator
-                    </span>
-                    <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1 rounded">Dev Engine</span>
+                <div className="p-3 bg-[#101012] border border-[#242428] rounded space-y-2">
+                  <div className="flex items-center gap-1.5 text-white font-semibold text-[11px]">
+                    <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
+                    <span>Zero-Trust Custody Clearance</span>
                   </div>
-                  <p className="text-[10px] text-[#8E8E93]">
-                    Simulate the on-chain webhook clearing to immediately verify the transaction and credit ${depositAmountUsd.toLocaleString()} to your balance.
+                  <p className="text-[10px] text-[#8E8E93] leading-relaxed">
+                    Credits are released strictly after blockchain node & compliance confirmation. Your available balance will update automatically once approved.
                   </p>
+                </div>
+
+                <div className="flex gap-2">
+                  {onOpenTransactions && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepositModalOpen(false);
+                        setActiveDepositData(null);
+                        setDepositTxHash('');
+                        onOpenTransactions();
+                      }}
+                      className="w-1/2 bg-[#101012] hover:bg-[#1C1C1F] border border-[#242428] text-white py-2.5 rounded font-semibold transition"
+                    >
+                      View Activity Ledger
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={isSubmitting}
-                    onClick={handleSimulateOnChainClearing}
-                    className="w-full bg-blue-600 hover:bg-blue-500 text-white py-2 rounded  font-semibold transition"
+                    onClick={() => {
+                      setDepositModalOpen(false);
+                      setActiveDepositData(null);
+                      setDepositTxHash('');
+                    }}
+                    className="flex-1 bg-[#EAEAEA] hover:bg-white text-[#111113] py-2.5 rounded font-semibold transition"
                   >
-                    {isSubmitting ? 'Clearing via Node...' : 'Simulate On-Chain Confirmation'}
+                    Done
                   </button>
                 </div>
               </div>

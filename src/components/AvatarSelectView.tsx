@@ -6,8 +6,8 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext.tsx';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { AVATAR_OPTIONS, AvatarGraphic, UserAvatar } from './AvatarIcons.tsx';
 
 interface AvatarSelectViewProps {
@@ -26,10 +26,10 @@ export const AvatarSelectView: React.FC<AvatarSelectViewProps> = ({ setActiveTab
     setSavingId(option.id);
     try {
       await updateAvatar(option.id);
-      confetti({
-        particleCount: 50,
-        spread: 60,
-        origin: { y: 0.55 },
+      triggerHurrayEffect({
+        badge: 'Identity Updated',
+        title: 'Profile Avatar Updated',
+        intensity: 'subtle',
       });
       setUpdatedNotice('Profile avatar updated');
       setTimeout(() => setUpdatedNotice(null), 3000);

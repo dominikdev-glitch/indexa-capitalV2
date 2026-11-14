@@ -27,6 +27,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isNotSuspended() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'active') != 'suspended'
+      );
+    }
+
     // Admin status driven by Firestore user document (`isAdmin` / `isadmin` / `role`) or `/admins/{uid}`
     function isAdmin() {
       return isSignedIn() && (
@@ -41,6 +48,55 @@ service cloud.firestore {
       );
     }
 
+    // Server-time verified investment auto-payout validation helpers
+    function isValidInvestmentCreateWithPlan(planData, walletBefore, walletAfter) {
+      return planData.status == 'active' &&
+        incoming().principal >= planData.minimumAmount &&
+        (planData.get('isUnlimitedMax', false) == true || incoming().principal <= planData.maximumAmount) &&
+        incoming().dailyRate == planData.dailyRate &&
+        incoming().cyclesTotal == planData.cyclesTotal &&
+        incoming().dailyProfit <= (incoming().principal * incoming().dailyRate / 100.0) + 0.02 &&
+        incoming().startAt == request.time &&
+        incoming().nextPayoutAt is timestamp &&
+        incoming().nextPayoutAt >= request.time + duration.value(23, 'h') &&
+        incoming().nextPayoutAt <= request.time + duration.value(25, 'h') &&
+        walletBefore.availableBalance >= incoming().principal &&
+        walletAfter.availableBalance <= walletBefore.availableBalance - incoming().principal + 0.02 &&
+        walletAfter.reservedBalance >= walletBefore.reservedBalance + incoming().principal - 0.02;
+    }
+
+    function isValidAutoPayoutWalletBounds(invBefore, invAfter) {
+      return invBefore.userId == request.auth.uid &&
+        invBefore.status == 'active' &&
+        invBefore.nextPayoutAt is timestamp &&
+        request.time >= invBefore.nextPayoutAt &&
+        invAfter.payoutsCompleted == invBefore.payoutsCompleted + 1 &&
+        invAfter.nextPayoutAt >= invBefore.nextPayoutAt + duration.value(24, 'h') &&
+        incoming().totalDeposited == existing().totalDeposited &&
+        incoming().totalWithdrawn == existing().totalWithdrawn &&
+        (
+          (invAfter.status == 'active' &&
+           incoming().availableBalance <= existing().availableBalance + invBefore.dailyProfit + 0.02 &&
+           incoming().reservedBalance == existing().reservedBalance) ||
+          (invAfter.status == 'matured' &&
+           incoming().availableBalance <= existing().availableBalance + invBefore.dailyProfit + invBefore.principal + 0.02 &&
+           incoming().reservedBalance >= existing().reservedBalance - invBefore.principal - 0.02 &&
+           incoming().reservedBalance >= 0)
+        );
+    }
+
+    function isValidAutoPayoutAmount(amt, invBefore, invAfter) {
+      return invBefore.userId == request.auth.uid &&
+        invBefore.status == 'active' &&
+        invBefore.nextPayoutAt is timestamp &&
+        request.time >= invBefore.nextPayoutAt &&
+        invAfter.payoutsCompleted == invBefore.payoutsCompleted + 1 &&
+        (
+          (invAfter.status == 'active' && amt <= invBefore.dailyProfit + 0.02) ||
+          (invAfter.status == 'matured' && amt <= invBefore.dailyProfit + invBefore.principal + 0.02)
+        );
+    }
+
     // Admins Collection
     match /admins/{adminId} {
       allow get: if isOwner(adminId) || isAdmin();
@@ -48,7 +104,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Users Collection (Privilege-Escalation Guarded)
+    // Users Collection (Strict Privilege-Escalation & KYC Tampering Guard)
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
@@ -57,26 +113,80 @@ service cloud.firestore {
           request.auth.uid == userId &&
           !('isAdmin' in incoming() && incoming().isAdmin == true) &&
           !('isadmin' in incoming() && incoming().isadmin == true) &&
-          incoming().get('role', 'investor') == 'investor'
+          incoming().get('role', 'investor') == 'investor' &&
+          incoming().get('accountStatus', 'active') == 'active' &&
+          (!('referredByUid' in incoming()) || incoming().referredByUid != userId)
         )
       );
       allow update: if isAdmin() || (
         isOwner(userId) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'kycStatus', 'updatedAt', 'avatar', 'referralCode', 'referredByCode', 'referredByUid', 'referredTier2Uid', 'referredTier3Uid']) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'kycStatus',
+          'kycSubmittedAt',
+          'investorTier',
+          'companyName',
+          'updatedAt',
+          'avatar',
+          'pinConfig',
+          'defaultPayoutRail',
+          'referralCode',
+          'referredByCode',
+          'referredByUid',
+          'referredTier2Uid',
+          'referredTier3Uid'
+        ]) &&
+        (!('kycStatus' in incoming().diff(existing()).affectedKeys()) || incoming().kycStatus == 'pending') &&
         (!('referralCode' in incoming().diff(existing()).affectedKeys()) || existing().get('referralCode', '') == '') &&
-        (!('referredByUid' in incoming().diff(existing()).affectedKeys()) || (existing().get('referredByUid', '') == '' && incoming().get('referredByUid', '') != userId))
+        (!('referredByUid' in incoming().diff(existing()).affectedKeys()) || (
+          existing().get('referredByUid', '') == '' &&
+          incoming().get('referredByUid', '') != userId &&
+          incoming().get('referredTier2Uid', '') != userId &&
+          incoming().get('referredTier3Uid', '') != userId
+        ))
       );
       allow delete: if isAdmin();
     }
 
-    // Wallets Collection
+    // Wallets Collection (Zero Client Balance Minting: Clients may only create $0 wallets, deduct for investments/withdrawals, or receive server-time-verified 24h plan payouts)
     match /wallets/{walletId} {
       allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          walletId == request.auth.uid &&
+          incoming().userId == request.auth.uid &&
+          incoming().availableBalance == 0 &&
+          incoming().reservedBalance == 0 &&
+          incoming().totalDeposited == 0 &&
+          incoming().totalWithdrawn == 0
+        )
+      );
       allow update: if isSignedIn() && (
-        isAdmin() ||
-        (resource.data.userId == request.auth.uid && incoming().userId == request.auth.uid)
+        isAdmin() || (
+          isNotSuspended() &&
+          resource.data.userId == request.auth.uid &&
+          incoming().userId == request.auth.uid &&
+          incoming().availableBalance is number &&
+          incoming().reservedBalance is number &&
+          incoming().availableBalance >= 0 &&
+          incoming().totalDeposited == existing().totalDeposited &&
+          incoming().totalWithdrawn == existing().totalWithdrawn && (
+            (
+              incoming().availableBalance < existing().availableBalance &&
+              incoming().reservedBalance >= existing().reservedBalance &&
+              (incoming().reservedBalance - existing().reservedBalance) <= (existing().availableBalance - incoming().availableBalance) + 0.02
+            ) || (
+              isValidId(incoming().get('lastSettledInvestmentId', '')) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['availableBalance', 'reservedBalance', 'updatedAt', 'lastSettledInvestmentId']) &&
+              exists(/databases/$(database)/documents/investments/$(incoming().lastSettledInvestmentId)) &&
+              isValidAutoPayoutWalletBounds(
+                get(/databases/$(database)/documents/investments/$(incoming().lastSettledInvestmentId)).data,
+                getAfter(/databases/$(database)/documents/investments/$(incoming().lastSettledInvestmentId)).data
+              )
+            )
+          )
+        )
       );
       allow delete: if isAdmin();
     }
@@ -87,23 +197,111 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // Investments Collection
+    // Investments Collection (Users can open valid active contracts matched to plan terms and wallet debit; auto-payouts settle only after 24h server time elapses)
     match /investments/{investmentId} {
       allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
-      allow update: if isSignedIn() && (
-        isAdmin() ||
-        (resource.data.userId == request.auth.uid && incoming().userId == request.auth.uid)
+      allow create: if isSignedIn() && isValidId(investmentId) && (
+        isAdmin() || (
+          isNotSuspended() &&
+          incoming().userId == request.auth.uid &&
+          incoming().principal is number &&
+          incoming().principal > 0 &&
+          incoming().status == 'active' &&
+          incoming().get('payoutsCompleted', 0) == 0 &&
+          incoming().get('accruedReturns', 0) == 0 &&
+          exists(/databases/$(database)/documents/wallets/$(request.auth.uid)) &&
+          existsAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)) &&
+          incoming().startAt == request.time &&
+          incoming().nextPayoutAt is timestamp &&
+          incoming().nextPayoutAt >= request.time + duration.value(23, 'h') &&
+          incoming().nextPayoutAt <= request.time + duration.value(25, 'h') &&
+          (
+            (
+              exists(/databases/$(database)/documents/investmentPlans/$(incoming().planId)) &&
+              isValidInvestmentCreateWithPlan(
+                get(/databases/$(database)/documents/investmentPlans/$(incoming().planId)).data,
+                get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data,
+                getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data
+              )
+            ) || (
+              !exists(/databases/$(database)/documents/investmentPlans/$(incoming().planId)) &&
+              incoming().planId in [
+                'plan-lite-10d', 'plan-standard-20d', 'plan-pro-30d', 'plan-vip-40d',
+                'plan-quantum-beginners', 'plan-quantum-core', 'plan-quantum-frequency', 'plan-quantum-mechanism'
+              ] &&
+              incoming().principal >= 50 &&
+              incoming().dailyRate > 0 &&
+              incoming().dailyRate <= 5 &&
+              incoming().cyclesTotal >= 1 &&
+              incoming().cyclesTotal <= 40 &&
+              incoming().dailyProfit <= (incoming().principal * incoming().dailyRate / 100.0) + 0.02 &&
+              get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.availableBalance >= incoming().principal &&
+              getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.availableBalance <= get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.availableBalance - incoming().principal + 0.02 &&
+              getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.reservedBalance >= get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.reservedBalance + incoming().principal - 0.02
+            )
+          )
+        )
+      );
+      allow update: if isSignedIn() && isValidId(investmentId) && (
+        isAdmin() || (
+          isNotSuspended() &&
+          existing().userId == request.auth.uid &&
+          existing().status == 'active' &&
+          existing().nextPayoutAt is timestamp &&
+          request.time >= existing().nextPayoutAt &&
+          existing().payoutsCompleted < existing().cyclesTotal &&
+          incoming().userId == existing().userId &&
+          incoming().planId == existing().planId &&
+          incoming().principal == existing().principal &&
+          incoming().dailyRate == existing().dailyRate &&
+          incoming().dailyProfit == existing().dailyProfit &&
+          incoming().cyclesTotal == existing().cyclesTotal &&
+          incoming().payoutsCompleted == existing().payoutsCompleted + 1 &&
+          incoming().accruedReturns <= existing().accruedReturns + existing().dailyProfit + 0.02 &&
+          incoming().nextPayoutAt is timestamp &&
+          incoming().nextPayoutAt >= existing().nextPayoutAt + duration.value(24, 'h') &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'payoutsCompleted', 'accruedReturns', 'lastPayoutDate',
+            'nextPayoutDate', 'nextPayoutAt', 'status', 'settledAt',
+            'settlementReference', 'updatedAt'
+          ]) &&
+          (
+            (incoming().payoutsCompleted < existing().cyclesTotal && incoming().status == 'active') ||
+            (incoming().payoutsCompleted == existing().cyclesTotal && incoming().status == 'matured')
+          )
+        )
       );
       allow delete: if isAdmin();
     }
 
-    // Transactions Collection
+    // Transactions Collection (Clients can create pending deposits, pending withdrawals, investment_lock debits, or server-time-verified auto payout receipts)
     match /transactions/{transactionId} {
       allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && (incoming().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          isNotSuspended() &&
+          incoming().userId == request.auth.uid &&
+          incoming().amount is number &&
+          incoming().amount > 0 && (
+            (incoming().type == 'deposit' && incoming().status == 'pending') ||
+            (incoming().type == 'withdrawal' && incoming().status == 'pending') ||
+            (incoming().type == 'investment_lock' && incoming().status == 'completed') ||
+            (
+              (incoming().type == 'daily_roi_payout' || incoming().type == 'maturity_payout') &&
+              incoming().status == 'completed' &&
+              existsAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)) &&
+              isValidId(getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.get('lastSettledInvestmentId', '')) &&
+              isValidAutoPayoutAmount(
+                incoming().amount,
+                get(/databases/$(database)/documents/investments/$(getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastSettledInvestmentId)).data,
+                getAfter(/databases/$(database)/documents/investments/$(getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastSettledInvestmentId)).data
+              )
+            )
+          )
+        )
+      );
       allow update: if isAdmin();
       allow delete: if false;
     }
@@ -112,7 +310,27 @@ service cloud.firestore {
     match /ledgerEntries/{entryId} {
       allow get: if isSignedIn() && (resource.data.accountId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.accountId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          isNotSuspended() &&
+          incoming().debit is number && incoming().debit >= 0 &&
+          incoming().credit is number && incoming().credit >= 0 && (
+            incoming().accountId == request.auth.uid ||
+            (
+              incoming().accountId == 'INDEXA_TRADING_RESERVE' &&
+              incoming().credit == 0 &&
+              incoming().debit > 0 &&
+              existsAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)) &&
+              isValidId(getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.get('lastSettledInvestmentId', '')) &&
+              isValidAutoPayoutAmount(
+                incoming().debit,
+                get(/databases/$(database)/documents/investments/$(getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastSettledInvestmentId)).data,
+                getAfter(/databases/$(database)/documents/investments/$(getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastSettledInvestmentId)).data
+              )
+            )
+          )
+        )
+      );
       allow update, delete: if false;
     }
 
@@ -120,7 +338,15 @@ service cloud.firestore {
     match /withdrawalRequests/{requestId} {
       allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && incoming().userId == request.auth.uid;
+      allow create: if isSignedIn() && (
+        isAdmin() || (
+          isNotSuspended() &&
+          incoming().userId == request.auth.uid &&
+          incoming().amount is number &&
+          incoming().amount >= 20 &&
+          incoming().status == 'pending'
+        )
+      );
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
@@ -143,7 +369,12 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isSignedIn() && isValidId(code) && (
         isAdmin() ||
-        (incoming().ownerUid == request.auth.uid && incoming().code == code)
+        (
+          incoming().ownerUid == request.auth.uid &&
+          incoming().code == code &&
+          incoming().get('uplineUid', '') != request.auth.uid &&
+          incoming().get('uplineTier2Uid', '') != request.auth.uid
+        )
       );
       allow update: if isAdmin();
       allow delete: if isAdmin();
@@ -166,16 +397,21 @@ service cloud.firestore {
         (
           incoming().referredUserId == request.auth.uid &&
           incoming().referrerUid != request.auth.uid &&
-          incoming().commissionEarned == 0
+          incoming().commissionEarned == 0 &&
+          incoming().get('totalDepositedVolume', 0) == 0 &&
+          incoming().get('totalInvestedVolume', 0) == 0 &&
+          incoming().get('activeAllocationsCount', 0) == 0
         )
       );
       allow update: if isAdmin() || (
         isSignedIn() &&
+        isNotSuspended() &&
         isValidId(referralId) &&
         resource.data.referredUserId == request.auth.uid &&
         incoming().referrerUid == existing().referrerUid &&
         incoming().referredUserId == existing().referredUserId &&
         incoming().commissionEarned == existing().commissionEarned &&
+        incoming().totalDepositedVolume == existing().totalDepositedVolume &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeAllocationsCount', 'totalInvestedVolume', 'updatedAt'])
       );
       allow delete: if isAdmin();
@@ -196,9 +432,14 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(commissionId) && (
         isAdmin() ||
         (
+          isNotSuspended() &&
           incoming().referredUserId == request.auth.uid &&
           incoming().referrerUid != request.auth.uid &&
-          incoming().status == 'pending'
+          incoming().status == 'pending' &&
+          incoming().commissionAmount is number &&
+          incoming().commissionAmount > 0 &&
+          incoming().sourceAmount is number &&
+          incoming().sourceAmount > 0
         )
       );
       allow update, delete: if isAdmin();
@@ -207,7 +448,7 @@ service cloud.firestore {
     // Audit Logs Collection - Immutable Trail
     match /auditLogs/{logId} {
       allow get, list: if isAdmin();
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() && (isAdmin() || incoming().actorId == request.auth.uid);
       allow update, delete: if false;
     }
   }

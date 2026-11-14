@@ -10,8 +10,8 @@ import {
   Clock,
   Zap,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { QUANTUM_FAQS, QUANTUM_STATISTICS } from '../services/financialEngine.ts';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 
 export const SupportView: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -32,10 +32,11 @@ export const SupportView: React.FC = () => {
     e.preventDefault();
     if (!ticketSubject || !ticketMessage) return;
     setTicketSubmitted(true);
-    confetti({
-      particleCount: 50,
-      spread: 60,
-      origin: { y: 0.6 },
+    triggerHurrayEffect({
+      badge: 'Ticket Dispatched',
+      title: 'Support Request Logged',
+      subtitle: 'Our institutional desk will respond via encrypted notification.',
+      intensity: 'standard',
     });
     setTimeout(() => {
       setTicketSubject('');

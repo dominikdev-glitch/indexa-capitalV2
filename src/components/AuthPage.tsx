@@ -10,8 +10,8 @@ import {
   ShieldCheck,
   Mail,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
   extractReferralCodeFromUrl,
   getPendingReferralCode,
@@ -77,13 +77,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     if (mode === 'reset') {
       if (!email.trim()) {
-        setErrorMessage('Enter the email address associated with your account.');
+        setErrorMessage('Enter the email address for your account.');
         return;
       }
       setSubmitting(true);
       try {
         await sendPasswordReset(email);
-        setStatusMessage(`Password reset instructions sent to ${email.trim()}. Check your inbox.`);
+        setStatusMessage(`We sent a password reset link to ${email.trim()}. Please check your email.`);
       } catch (err) {
         setErrorMessage(formatFirebaseAuthError(err));
       } finally {
@@ -94,7 +94,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
     if (mode === 'register') {
       if (fullName.trim().length < 2) {
-        setErrorMessage('Please enter your full legal name (at least 2 characters).');
+        setErrorMessage('Please enter your full name (at least 2 letters).');
         return;
       }
       if (password.length < 6) {
@@ -119,7 +119,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           referralCode: normalizeReferralCode(referralCode) || undefined,
         });
       }
-      confetti({ particleCount: 45, spread: 55, origin: { y: 0.6 } });
+      triggerHurrayEffect({
+        badge: mode === 'login' ? 'Welcome Back' : 'Hurray! Account Ready',
+        title: mode === 'login' ? 'Signed In Successfully' : 'Account Created',
+        subtitle:
+          mode === 'login'
+            ? 'You are signed in and ready to go.'
+            : 'Welcome to Indexa Capital. Your account is ready to use.',
+        intensity: mode === 'login' ? 'standard' : 'grand',
+      });
       onSuccess();
     } catch (err) {
       setErrorMessage(formatFirebaseAuthError(err));
@@ -129,9 +137,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white flex flex-col">
+    <div className="min-h-[100dvh] w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white flex flex-col pb-[env(safe-area-inset-bottom,0px)]">
       {/* Clean Three-Zone Top Bar */}
-      <header className="w-full border-b border-[#1E1E22] bg-[#0A0A0B]/90 backdrop-blur-md">
+      <header className="w-full border-b border-[#1E1E22] bg-[#0A0A0B]/90 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
           <button
             type="button"
@@ -193,54 +201,54 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       {/* Main Content */}
       <main className="flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
         <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left Column: Institutional Custody Context (Desktop) */}
+          {/* Left Column: Simple Overview (Desktop) */}
           <div className="hidden lg:flex lg:col-span-6 flex-col justify-between space-y-8 pr-4">
             <div className="space-y-4">
               <p className="text-xs font-medium text-[#4ADE80] tracking-wide">
-                Indexa Capital Client Portal
+                Indexa Capital Account
               </p>
               <h1 className="text-4xl font-extrabold text-white tracking-tight leading-[1.12] [text-wrap:balance]">
-                Institutional Digital Custody &amp; Term Yield Access.
+                Grow Your Money With Simple Daily Returns.
               </h1>
               <p className="text-sm text-[#A1A1AA] leading-relaxed max-w-md">
-                Sign in to your Indexa Capital account to view real-time wallet balances, monitor active daily cycles, and authorize USDT TRC20 or Base USDC settlements.
+                Sign in to your Indexa Capital account to check your balance, track your active plans, and withdraw anytime.
               </p>
             </div>
 
             <div className="border-t border-[#1E1E22] divide-y divide-[#1E1E22] text-sm">
               <div className="py-4 flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-xs font-semibold text-white">01. Daily Fixed-Term Execution</h2>
+                  <h2 className="text-xs font-semibold text-white">01. Daily Returns</h2>
                   <p className="text-xs text-[#8E8E93] mt-1">
-                    5% daily yield distributions across 10, 20, 30, and 40-day allocation contracts.
+                    Earn 5% every day across 10, 20, 30, or 40-day plans.
                   </p>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-[#4ADE80] shrink-0">
-                  5.00% / day
+                  5% / day
                 </span>
               </div>
 
               <div className="py-4 flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-xs font-semibold text-white">02. Multi-Chain Settlement</h2>
+                  <h2 className="text-xs font-semibold text-white">02. Easy Deposits &amp; Payouts</h2>
                   <p className="text-xs text-[#8E8E93] mt-1">
-                    Instant deposits across 7 networks with zero-surcharge USDT TRC20 &amp; Base USDC payouts.
+                    Add funds with crypto and withdraw with zero extra fees.
                   </p>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-[#D4D4D8] shrink-0">
-                  0.00% fee
+                  Zero fee
                 </span>
               </div>
 
               <div className="py-4 flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-xs font-semibold text-white">03. Isolated Investor Ledger</h2>
+                  <h2 className="text-xs font-semibold text-white">03. Private &amp; Safe Account</h2>
                   <p className="text-xs text-[#8E8E93] mt-1">
-                    Every wallet, contract, and payout is cryptographically scoped to your verified investor account.
+                    Your balance, active plans, and earnings are kept private and belong strictly to you.
                   </p>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-[#D4D4D8] shrink-0">
-                  Private Vault
+                  Protected
                 </span>
               </div>
             </div>
@@ -264,7 +272,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Primary White-Label Auth Card */}
+          {/* Right Column: Primary Auth Card */}
           <div className="lg:col-span-6 w-full max-w-md mx-auto">
             <div className="bg-[#0D0D10] border border-[#242428] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
               {/* Header & Mode Switcher */}
@@ -277,9 +285,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       {mode === 'reset' && 'Reset Password'}
                     </h2>
                     <p className="text-xs text-[#8E8E93] mt-1">
-                      {mode === 'login' && 'Access your Indexa Capital portfolio and settlement vault.'}
-                      {mode === 'register' && 'Open an Indexa Capital investor account.'}
-                      {mode === 'reset' && 'Receive a password reset link via email.'}
+                      {mode === 'login' && 'Sign in to check your balance and active plans.'}
+                      {mode === 'register' && 'Create your Indexa Capital account in under a minute.'}
+                      {mode === 'reset' && 'Enter your email and we will send you a reset link.'}
                     </p>
                   </div>
                 </div>
@@ -406,7 +414,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={mode === 'register' ? 'Minimum 6 characters' : 'Enter password'}
+                        placeholder={mode === 'register' ? 'At least 6 characters' : 'Enter password'}
                         className="w-full min-h-[44px] bg-[#121216] border border-[#26262C] focus:border-white rounded-xl pl-3.5 pr-11 py-2.5 text-sm text-white placeholder-[#52525B] focus:outline-none transition"
                       />
                       <button
@@ -438,7 +446,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         autoComplete="new-password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Re-enter password"
+                        placeholder="Type your password again"
                         className="w-full min-h-[44px] bg-[#121216] border border-[#26262C] focus:border-white rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-[#52525B] focus:outline-none transition"
                       />
                     </div>
@@ -449,11 +457,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           htmlFor="auth-referral-code"
                           className="text-xs text-[#D4D4D8] font-medium"
                         >
-                          Partner Code (Optional)
+                          Referral Code (Optional)
                         </label>
                         {referralCode && (
                           <span className="text-[11px] font-medium text-[#4ADE80]">
-                            Invitation Applied
+                            Code Applied
                           </span>
                         )}
                       </div>
@@ -463,7 +471,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         maxLength={32}
                         value={referralCode}
                         onChange={(e) => setReferralCode(normalizeReferralCode(e.target.value))}
-                        placeholder="Enter partner code if invited"
+                        placeholder="Enter a friend's code if you have one"
                         className="w-full min-h-[44px] bg-[#121216] border border-[#26262C] focus:border-white rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase text-white placeholder-[#52525B] focus:outline-none transition"
                       />
                     </div>
@@ -493,7 +501,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       )}
                       <span>
                         {mode === 'login' && 'Sign In'}
-                        {mode === 'register' && 'Create Investor Account'}
+                        {mode === 'register' && 'Create Account'}
                         {mode === 'reset' && 'Send Reset Link'}
                       </span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -517,7 +525,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <div className="pt-3 border-t border-[#1F1F24] flex flex-col items-center gap-2.5 text-xs text-[#71717A]">
                   <div className="flex items-center gap-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
-                    <span>256-Bit Encrypted Investor Access</span>
+                    <span>Private &amp; Safe Sign In</span>
                   </div>
                   <div className="flex items-center gap-2 lg:hidden">
                     <button

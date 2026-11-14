@@ -91,8 +91,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
   }, []);
 
   const bundleUrl = isMobile
-    ? '/videos/mobile-frames.bin?v=1'
-    : '/videos/hero-frames.bin?v=1';
+    ? '/videos/mobile-frames.bin?v=2'
+    : '/videos/hero-frames.bin?v=2';
   const posterUrl = isMobile
     ? '/videos/indexa-mobile-poster.webp'
     : '/videos/indexa-hero-poster.webp';
@@ -100,14 +100,14 @@ export const LandingView: React.FC<LandingViewProps> = ({
     ? '/videos/indexa-mobile.mp4'
     : '/videos/indexa-hero.mp4';
 
-  // Helper: Draw a bitmap onto canvas with crisp object-cover focal centering
+  // Helper: Draw a bitmap onto canvas with crisp high-DPR object-cover focal centering
   const drawBitmapCover = useCallback((bitmap: ImageBitmap) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const displayW = canvas.clientWidth;
     const displayH = canvas.clientHeight;
     if (displayW === 0 || displayH === 0) return;
@@ -118,6 +118,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
       canvas.width = targetW;
       canvas.height = targetH;
     }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     const imgW = bitmap.width;
     const imgH = bitmap.height;
@@ -412,21 +415,16 @@ export const LandingView: React.FC<LandingViewProps> = ({
       const progress = Math.min(1, Math.max(0, -rect.top / maxScroll));
       targetProgressRef.current = progress;
 
-      // Mobile: 0-14% intro -> 14-82% pure unobstructed video -> 82-100% final CTA
-      // Desktop: 0-18% intro -> 35-56% mid beat -> 80-100% final CTA
-      let nextBeat: 0 | 1 | 2 | 3 = 1;
-      if (window.innerWidth < 768) {
-        nextBeat = progress <= 0.14 ? 0 : progress >= 0.82 ? 3 : 1;
-      } else {
-        nextBeat =
-          progress <= 0.18
-            ? 0
-            : progress >= 0.35 && progress <= 0.56
-            ? 2
-            : progress >= 0.8
-            ? 3
-            : 1;
-      }
+      // Unified 4-beat scroll story across mobile & desktop (bottom-docked on mobile to keep center open):
+      // Beat 0: 0–21% | Beat 1: 21–48% | Beat 2: 48–77% | Beat 3: 77–100%
+      const nextBeat: 0 | 1 | 2 | 3 =
+        progress <= 0.21
+          ? 0
+          : progress <= 0.48
+          ? 1
+          : progress <= 0.77
+          ? 2
+          : 3;
       setActiveBeat((prev) => (prev === nextBeat ? prev : nextBeat));
     };
 
@@ -456,15 +454,19 @@ export const LandingView: React.FC<LandingViewProps> = ({
     <div className="w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white overflow-x-clip">
       {/* FIXED MINIMALIST NAVIGATION BAR */}
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`fixed top-0 left-0 right-0 z-50 pt-[env(safe-area-inset-top,0px)] transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           entered ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'
         } ${
           navScrolled
-            ? 'bg-black/88 backdrop-blur-md border-b border-[#1E1E22] py-3'
-            : 'bg-gradient-to-b from-black/75 to-transparent py-3.5 sm:py-4'
+            ? 'bg-black/88 backdrop-blur-md border-b border-[#1E1E22]'
+            : 'bg-gradient-to-b from-black/75 to-transparent'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+        <div
+          className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 ${
+            navScrolled ? 'py-3' : 'py-3.5 sm:py-4'
+          }`}
+        >
           {/* Left: Logo */}
           <div
             onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' })}
@@ -637,17 +639,17 @@ export const LandingView: React.FC<LandingViewProps> = ({
               />
             )}
 
-            {/* Subtle edge scrims so character & phone center stage stay crystal sharp */}
+            {/* Subtle edge scrims so character & phone center stage stay crystal sharp while bottom write-ups remain crisp */}
             <div className="hidden md:block absolute inset-y-0 left-0 w-2/5 pointer-events-none bg-gradient-to-r from-black/80 via-black/35 to-transparent" />
-            <div className="absolute inset-x-0 bottom-0 h-56 pointer-events-none bg-gradient-to-t from-black/95 via-black/45 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 h-64 sm:h-60 pointer-events-none bg-gradient-to-t from-black/95 via-black/65 to-transparent" />
             <div className="absolute inset-x-0 top-0 h-24 pointer-events-none bg-gradient-to-b from-black/60 to-transparent" />
           </div>
 
-          {/* BEAT 0 — INTRO CAPTION
-              Mobile: Compact bottom-anchored strip leaving upper 78% completely open!
-              Desktop: Left-edge editorial hero leaving center character & phone completely clear! */}
+          {/* BEAT 0 — INTRO CAPTION (0–21%)
+              Mobile: Compact bottom-anchored write-up leaving upper ~72% clear!
+              Desktop: Left-edge editorial hero leaving center character & phone clear! */}
           <div
-            className={`absolute inset-x-0 bottom-14 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            className={`absolute inset-x-0 bottom-12 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
               activeBeat === 0 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
             }`}
           >
@@ -658,7 +660,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 }`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80] animate-pulse" />
-                <span className="text-[#4ADE80] uppercase tracking-widest">5% Daily ROI</span>
+                <span className="text-[#4ADE80] uppercase tracking-widest">01 / 5% Daily ROI</span>
                 <span className="text-[#52525B]">•</span>
                 <span className="text-[#A1A1AA]">Institutional Custody</span>
               </div>
@@ -676,11 +678,11 @@ export const LandingView: React.FC<LandingViewProps> = ({
               </h1>
 
               <p
-                className={`hidden sm:block text-sm text-[#A1A1AA] leading-relaxed mb-5 transition-all duration-700 delay-300 ${
+                className={`text-xs sm:text-sm text-[#B4B4BC] leading-relaxed mb-3.5 sm:mb-5 transition-all duration-700 delay-300 ${
                   entered ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
                 }`}
               >
-                Automated 5% daily yield cycles with instant USDT TRC20 and Base USDC settlement.
+                Automated 5% daily yield cycles with verified USDT TRC20, Base USDC, and multi-chain treasury settlement.
               </p>
 
               <div
@@ -715,24 +717,52 @@ export const LandingView: React.FC<LandingViewProps> = ({
             </div>
           </div>
 
-          {/* BEAT 2 — DESKTOP-ONLY LEFT EDGE EDITORIAL ACCENT (35–56%)
-              Never shown on mobile so mobile stays 100% unobstructed */}
+          {/* BEAT 1 — VERIFIED CUSTODY & LEDGER WRITE-UP (21–48%, Mobile & Desktop) */}
           <div
-            className={`hidden md:block absolute left-0 right-0 top-1/2 -translate-y-1/2 max-w-7xl mx-auto px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            className={`absolute inset-x-0 bottom-12 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              activeBeat === 1 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
+            }`}
+          >
+            <div className="max-w-sm md:max-w-md pointer-events-auto">
+              <span className="text-[10px] sm:text-[11px] uppercase tracking-widest text-[#4ADE80] font-bold block mb-1.5">
+                02 / Zero-Trust Treasury
+              </span>
+              <h2 className="text-xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight mb-2">
+                Verified On-Chain.
+                <br />
+                <span className="text-[#9E9EA8]">Double-Entry Security.</span>
+              </h2>
+              <p className="text-xs sm:text-sm text-[#B4B4BC] leading-relaxed mb-3">
+                Every inbound deposit requires cryptographic TXID verification and admin node confirmation before crediting your vault, protected by custom inactivity PIN lock.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigatePage('about')}
+                className="text-xs font-semibold text-white hover:text-[#4ADE80] transition inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Read Custody Architecture</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* BEAT 2 — SIMPLIFIED CUSTODY & SYNDICATE NETWORK (48–77%, Mobile & Desktop) */}
+          <div
+            className={`absolute inset-x-0 bottom-12 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
               activeBeat === 2 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
             }`}
           >
-            <div className="max-w-xs pointer-events-auto">
-              <span className="text-[11px] uppercase tracking-widest text-[#4ADE80] font-bold block mb-2">
-                02 / Simplified Custody
+            <div className="max-w-sm md:max-w-md pointer-events-auto">
+              <span className="text-[10px] sm:text-[11px] uppercase tracking-widest text-[#4ADE80] font-bold block mb-1.5">
+                03 / Syndicate &amp; Plans
               </span>
-              <h2 className="text-4xl font-extrabold text-white tracking-tight leading-tight mb-3">
+              <h2 className="text-xl sm:text-4xl font-extrabold text-white tracking-tight leading-tight mb-2">
                 Everything You Need.
                 <br />
-                <span className="text-[#8E8E93]">One Dashboard.</span>
+                <span className="text-[#9E9EA8]">10% / 3% / 2% Partner Tiers.</span>
               </h2>
-              <p className="text-sm text-[#A1A1AA] leading-relaxed mb-4">
-                Live balance reconciliation, fixed-term cycle tracking, and zero-surcharge settlements.
+              <p className="text-xs sm:text-sm text-[#B4B4BC] leading-relaxed mb-3">
+                Track active 10 to 40-day contracts live on your dashboard while earning instant 3-tier commissions across your invited investor network.
               </p>
               <button
                 type="button"
@@ -745,25 +775,28 @@ export const LandingView: React.FC<LandingViewProps> = ({
             </div>
           </div>
 
-          {/* BEAT 3 — FINAL POSE CTA (82–100%)
+          {/* BEAT 3 — FINAL POSE CTA (77–100%)
               Tucked cleanly at bottom on mobile & left on desktop */}
           <div
-            className={`absolute inset-x-0 bottom-14 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            className={`absolute inset-x-0 bottom-12 md:bottom-auto md:top-1/2 md:-translate-y-1/2 max-w-7xl mx-auto px-4 sm:px-8 z-20 pointer-events-none transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
               activeBeat === 3 ? 'opacity-100 translate-y-0 visible' : 'opacity-0 translate-y-4 invisible'
             }`}
           >
             <div className="max-w-sm md:max-w-md pointer-events-auto">
               <span className="text-[10px] sm:text-xs uppercase tracking-widest text-[#4ADE80] font-bold block mb-1.5">
-                Take Control
+                04 / Take Control
               </span>
-              <h2 className="text-2xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight mb-2 sm:mb-3">
+              <h2 className="text-2xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight mb-2">
                 Your Capital.
                 <br />
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-[#EAEAEA] to-[#8E8E93]">
                   Autonomous Yield.
                 </span>
               </h2>
-              <div className="flex flex-wrap items-center gap-2.5 mt-3">
+              <p className="text-xs sm:text-sm text-[#B4B4BC] leading-relaxed mb-3">
+                Enter your persistent investor vault from mobile or desktop with zero-surcharge external withdrawals.
+              </p>
+              <div className="flex flex-wrap items-center gap-2.5 mt-2">
                 <button
                   type="button"
                   onClick={() => onEnterApp()}
@@ -777,14 +810,14 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   onClick={() => onNavigatePage('roadmap')}
                   className="bg-black/75 hover:bg-[#18181C] text-white border border-[#2E2E34] font-semibold px-4 py-2.5 sm:py-3 rounded-xl text-xs sm:text-sm transition active:scale-95 cursor-pointer"
                 >
-                  View Plans & Roadmap
+                  View Plans &amp; Roadmap
                 </button>
               </div>
             </div>
           </div>
 
           {/* Minimal Bottom Dock: Whisper-thin Sequence Scrub Line Only (Links live in Top Nav Hamburger) */}
-          <div className="absolute bottom-3 inset-x-0 px-4 z-30 pointer-events-none">
+          <div className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] inset-x-0 px-4 z-30 pointer-events-none">
             <div className="max-w-md mx-auto">
               <div className="flex items-center justify-between text-[9px] text-[#71717A] mb-1 font-mono tracking-wider">
                 <span>

@@ -108,7 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onClo
   ];
 
   return (
-    <aside className="w-full bg-[#0A0A0B] border-r border-[#1E1E22] flex flex-col justify-between h-full p-4 overflow-hidden select-none">
+    <aside className="w-full bg-[#0A0A0B] border-r border-[#1E1E22] flex flex-col justify-between h-full px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] overflow-hidden select-none">
       <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden">
         {/* Brand Container in Editorial Serif */}
         <div className="mb-4 p-3 rounded-2xl bg-[#141416] border border-[#222226] flex items-center justify-between shadow-sm">

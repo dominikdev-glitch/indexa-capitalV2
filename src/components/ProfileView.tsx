@@ -16,10 +16,11 @@ import {
   CheckCircle2,
   Pencil,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar, getAvatarById } from './AvatarIcons.tsx';
 import { buildReferralLink, getUserReferralCode } from '../utils/referral.ts';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface ProfileViewProps {
   onOpenSecurity: () => void;
@@ -158,7 +159,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
         </div>
       </div>
 
-      {/* Referral & Partnership Program Card */}
+      {/* Invite Friends & Earn Card */}
       <div className="bg-[#141416] border border-[#242428] rounded-3xl p-4 sm:p-6 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <div>
@@ -167,14 +168,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
                 <Users className="w-3.5 h-3.5 text-[#4ADE80]" />
               </span>
               <h3 className="text-sm sm:text-base font-semibold text-white tracking-wide">
-                Referral & Partnership Program
+                Invite Friends &amp; Earn
               </h3>
               <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
-                10% Direct Commission
+                10% Bonus
               </span>
             </div>
             <p className="text-xs text-[#8E8E93]">
-              Earn 10% instant commission on deposits and investments made by invited partners.
+              Earn a 10% bonus when people you invite deposit money and start a plan.
             </p>
           </div>
 
@@ -183,7 +184,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
             onClick={() => setActiveTab && setActiveTab('referral')}
             className="text-xs bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold px-4 py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 self-start sm:self-auto"
           >
-            <span>Partnership Hub</span>
+            <span>Open Referral Page</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -191,7 +192,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
         {/* Quick Link Share Box */}
         <div className="bg-[#101012] border border-[#222226] p-3 rounded-2xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
           <div className="truncate">
-            <span className="text-[10px] text-[#71717A] uppercase font-semibold block">Your Partner Link</span>
+            <span className="text-[10px] text-[#71717A] uppercase font-semibold block">Your Invite Link</span>
             <span className="font-mono text-xs text-[#D4D4D8] select-all truncate block">
               {myReferralLink}
             </span>
@@ -200,7 +201,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
             type="button"
             onClick={() => {
               navigator.clipboard.writeText(myReferralLink);
-              confetti({ particleCount: 35, spread: 50, origin: { y: 0.6 } });
+              triggerHurrayEffect({
+                badge: 'Link Ready',
+                title: 'Invite Link Copied!',
+                subtitle: 'Share your link with friends to earn a 10% referral bonus.',
+                intensity: 'subtle',
+              });
               setCopiedRefLink(true);
               setTimeout(() => setCopiedRefLink(false), 2500);
             }}
@@ -228,7 +234,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
           <span className="text-2xl text-white font-bold tracking-tight tabular-nums mt-1 block">
             ${availableBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
-          <span className="text-[11px] text-[#71717A] mt-1 block">Ready to withdraw or invest</span>
+          <span className="text-[11px] text-[#71717A] mt-1 block">Ready to use or withdraw</span>
         </div>
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4 shadow-md">
@@ -236,7 +242,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
           <span className="text-2xl text-white font-bold tracking-tight tabular-nums mt-1 block">
             ${totalDeposited.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
-          <span className="text-[11px] text-[#71717A] mt-1 block">Lifetime inbound funds</span>
+          <span className="text-[11px] text-[#71717A] mt-1 block">Total money added</span>
         </div>
 
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4 shadow-md">
@@ -244,7 +250,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
           <span className="text-2xl text-white font-bold tracking-tight tabular-nums mt-1 block">
             ${totalWithdrawn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
-          <span className="text-[11px] text-[#71717A] mt-1 block">Transferred to external wallet</span>
+          <span className="text-[11px] text-[#71717A] mt-1 block">Total money sent out</span>
         </div>
       </div>
 
@@ -285,14 +291,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
         </div>
       </div>
 
-      {/* Sign Out and Admin Options */}
-      <div className="bg-[#141416] border border-[#242428] rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-md">
-        <div className="text-left w-full sm:w-auto">
-          <span className="text-xs font-semibold text-white block">Session Management</span>
-          <span className="text-[11px] text-[#8E8E93]">Log out of your current session on this device</span>
+      {/* Sign Out, App Install & Admin Options */}
+      <div className="bg-[#141416] border border-[#242428] rounded-3xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md">
+        <div className="text-left w-full sm:w-auto space-y-1.5">
+          <div>
+            <span className="text-xs font-semibold text-white block">Keep Me Signed In</span>
+            <span className="text-[11px] text-[#8E8E93]">
+              You will stay signed in on this device until you tap Sign Out
+            </span>
+          </div>
+          <PWAInstallButton variant="full" />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
           {isAdmin && setActiveTab && (
             <button
               onClick={() => setActiveTab('admin')}

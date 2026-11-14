@@ -1,26 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  PieChart,
-  Calendar,
   Clock,
   TrendingUp,
   FileCheck2,
   CheckCircle,
   Zap,
-  ArrowRight,
   Layers,
-  Coins,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { Investment } from '../types/index.ts';
 import {
-  calculateAccruedReturn,
   claimDailyPayout,
-  forceMatureInvestment,
-  roundCurrency,
+  computeLivePlanTelemetry,
+  formatCountdownDuration,
+  syncDueUserInvestments,
 } from '../services/financialEngine.ts';
 
 interface InvestmentsViewProps {
@@ -38,6 +34,8 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [selectedInvestment, setSelectedInvestment] = useState<Investment | null>(null);
   const [isClaiming, setIsClaiming] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastSyncAttemptRef = useRef(0);
 
   const currentUid = userProfile?.uid;
 
@@ -54,13 +52,14 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     }
 
     const invRef = collection(db, 'investments');
-    const q = query(invRef, where('userId', '==', currentUid), orderBy('createdAt', 'desc'));
+    const q = query(invRef, where('userId', '==', currentUid));
 
     const unsub = onSnapshot(
       q,
       (snap) => {
         const list: Investment[] = [];
         snap.forEach((d) => list.push(d.data() as Investment));
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setInvestments(list);
 
         if (selectedInvestment) {
@@ -76,78 +75,102 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
     return () => unsub();
   }, [currentUid, selectedInvestment?.investmentId]);
 
+  const activeInvestments = investments.filter((i) => i.status === 'active');
+
+  useEffect(() => {
+    if (activeInvestments.length === 0) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeInvestments.length]);
+
+  useEffect(() => {
+    if (!currentUid || activeInvestments.length === 0) return;
+    const hasDuePlan = activeInvestments.some(
+      (inv) => computeLivePlanTelemetry(inv, nowMs).isDueNow
+    );
+    if (!hasDuePlan) return;
+    if (nowMs - lastSyncAttemptRef.current < 10000) return;
+    lastSyncAttemptRef.current = nowMs;
+
+    syncDueUserInvestments(currentUid)
+      .then((res) => {
+        if (res.cyclesSettled > 0) {
+          setActionSuccess(
+            `+$${res.totalCredited.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} settled automatically to your balance.`
+          );
+        }
+      })
+      .catch(() => {});
+  }, [currentUid, activeInvestments, nowMs]);
+
   const filtered = investments.filter((i) => {
     if (statusFilter === 'all') return true;
     return i.status === statusFilter;
   });
 
-  const handleClaimDaily = async (invId: string) => {
-    setIsClaiming(invId);
+  const handleClaimDaily = async (inv: Investment) => {
+    if (!isAdmin) return;
+    setIsClaiming(inv.investmentId);
     setActionSuccess(null);
     try {
-      const res = await claimDailyPayout(invId);
-      confetti({
-        particleCount: 50,
-        spread: 45,
-        origin: { y: 0.7 },
+      const res = await claimDailyPayout(inv.investmentId);
+      triggerHurrayEffect({
+        badge: res.isFullyMatured ? 'Plan Completed!' : 'Daily Yield Settled',
+        title: res.isFullyMatured
+          ? `${inv.planName} Completed!`
+          : `+$${res.paidAmount.toLocaleString()} Credited`,
+        subtitle: res.isFullyMatured
+          ? `Principal & final ROI (+$${res.paidAmount.toLocaleString()}) credited.`
+          : `Cycle ${res.newPayoutsCount}/${inv.cyclesTotal} settled to wallet.`,
+        intensity: res.isFullyMatured ? 'grand' : 'standard',
       });
       setActionSuccess(
         res.isFullyMatured
-          ? `All ${res.newPayoutsCount} cycles completed! Principal and final 5% ROI (+$${res.paidAmount.toLocaleString()}) credited to balance.`
-          : `Daily 5% ROI credited! +$${res.paidAmount.toLocaleString()} added to your available balance. (${res.newPayoutsCount} payouts completed).`
+          ? `All ${res.newPayoutsCount} cycles completed! Principal and final ROI (+$${res.paidAmount.toLocaleString()}) credited to balance.`
+          : `Daily ${inv.dailyRate || 5}% ROI credited! +$${res.paidAmount.toLocaleString()} added to balance (${res.newPayoutsCount}/${inv.cyclesTotal}).`
       );
     } catch (err: any) {
       console.error(err);
-      setActionSuccess(err.message || 'Error claiming return');
+      setActionSuccess(err.message || 'Error settling return');
     } finally {
       setIsClaiming(null);
     }
   };
 
-  const handleFastForwardMaturity = async (invId: string) => {
-    setIsClaiming(invId);
-    setActionSuccess(null);
-    try {
-      await forceMatureInvestment(invId, userProfile?.uid || 'ADMIN_TEST');
-      confetti({
-        particleCount: 70,
-        spread: 60,
-        origin: { y: 0.6 },
-      });
-      setActionSuccess('All remaining daily cycles and principal settlement executed! Funds credited to balance.');
-    } catch (err: any) {
-      console.error(err);
-    } finally {
-      setIsClaiming(null);
-    }
-  };
+  const selectedTelemetry = selectedInvestment
+    ? computeLivePlanTelemetry(selectedInvestment, nowMs)
+    : null;
 
   return (
-    <div className="w-full flex flex-col gap-3 sm:gap-4 animate-in fade-in duration-150 max-w-5xl mx-auto text-[#F4F4F5]">
+    <div className="w-full flex flex-col gap-3.5 sm:gap-4 animate-in fade-in duration-150 max-w-5xl mx-auto text-[#F4F4F5]">
       {/* Header & Filter Controls */}
-      <div className="bg-[#141416] border border-[#242428] rounded-lg p-3 sm:p-4 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-2">
+      <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4 sm:p-5 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-base sm:text-lg font-bold text-white tracking-tight ">
-              Active Investment Positions
+          <div className="flex items-center gap-2 text-xs text-[#8E8E93]">
+            <h1 className="text-base sm:text-lg font-semibold text-white tracking-tight">
+              Investment Positions
             </h1>
-            <span className="text-[10px]  text-[#EAEAEA] bg-[#222226] border border-[#2E2E34] px-1.5 py-0.2 rounded">
-              5% Daily Payout Tracker
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-[#4ADE80]">
+              {activeInvestments.length} Active
             </span>
           </div>
-          <p className="text-[11px] text-[#8E8E93]  mt-0.5">
-            Monitor your daily 5% cycle returns, claimed profits, and upcoming payouts in real time.
+          <p className="text-xs text-[#8E8E93] mt-0.5">
+            Track live 24-hour cycle accrual, countdowns to next payout, and completed returns.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          {/* Status Tabs */}
-          <div className="flex items-center gap-1 bg-[#101012] p-1 rounded border border-[#242428] text-[11px] ">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Status Filter Tabs */}
+          <div className="flex items-center gap-1 bg-[#101012] p-1 rounded-xl border border-[#242428] text-xs">
             <button
               onClick={() => setStatusFilter('all')}
-              className={`px-2.5 py-1 rounded transition ${
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
                 statusFilter === 'all'
-                  ? 'bg-sky-500/15 text-white border border-[#2E2E34]'
+                  ? 'bg-[#222226] text-white font-medium'
                   : 'text-[#8E8E93] hover:text-white'
               }`}
             >
@@ -155,19 +178,19 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
             </button>
             <button
               onClick={() => setStatusFilter('active')}
-              className={`px-2.5 py-1 rounded transition ${
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
                 statusFilter === 'active'
-                  ? 'bg-sky-500/15 text-white border border-[#2E2E34]'
+                  ? 'bg-[#222226] text-white font-medium'
                   : 'text-[#8E8E93] hover:text-white'
               }`}
             >
-              Active ({investments.filter((i) => i.status === 'active').length})
+              Active ({activeInvestments.length})
             </button>
             <button
               onClick={() => setStatusFilter('matured')}
-              className={`px-2.5 py-1 rounded transition ${
+              className={`px-3 py-1.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
                 statusFilter === 'matured'
-                  ? 'bg-sky-500/15 text-white border border-[#2E2E34]'
+                  ? 'bg-[#222226] text-white font-medium'
                   : 'text-[#8E8E93] hover:text-white'
               }`}
             >
@@ -177,121 +200,161 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
           <button
             onClick={onOpenInvest}
-            className="text-xs  bg-[#EAEAEA] text-[#111113] hover:bg-sky-500 text-white px-3 py-1.5 rounded font-semibold transition flex items-center gap-1 shadow-md shadow-sky-600/20"
+            className="text-xs bg-[#EAEAEA] hover:bg-white text-[#111113] px-3.5 py-2 rounded-xl font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            New Plan
+            <span>New Plan</span>
           </button>
         </div>
       </div>
 
       {actionSuccess && (
-        <div className="p-2.5 bg-[#222226] border border-[#2E2E34] text-white rounded text-xs  flex items-center gap-2 shrink-0">
+        <div className="p-3 bg-[#141416] border border-[#234A31] text-[#4ADE80] rounded-xl text-xs flex items-center gap-2 shrink-0">
           <CheckCircle className="w-4 h-4 shrink-0" />
           <span>{actionSuccess}</span>
         </div>
       )}
 
-      {/* Positions Grid - 2 per row square small cards */}
+      {/* Positions Grid */}
       {filtered.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#141416] rounded-3xl border border-[#242428] shadow-xl">
           <div className="w-12 h-12 rounded-2xl bg-[#1C1C1F] border border-[#2E2E34] flex items-center justify-center mb-3">
             <Layers className="w-6 h-6 text-[#8E8E93]" />
           </div>
-          <h3 className="text-base sm:text-lg font-semibold text-white">No Active Plans Held</h3>
+          <h3 className="text-base sm:text-lg font-semibold text-white">No Plans Held</h3>
           <p className="text-xs text-[#8E8E93] mt-1 max-w-sm">
-            Choose a fixed-term plan (10, 20, 30, or 40 days) to start receiving 5% daily returns credited directly to your balance.
+            Choose a fixed-term plan (10, 20, 30, or 40 days) to start receiving automated daily returns straight to your balance.
           </p>
           <button
             onClick={onOpenInvest}
             className="mt-4 text-xs bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold px-4 py-2 rounded-xl transition cursor-pointer"
           >
-            Browse 5% Daily Plans
+            Browse Plans
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {filtered.map((inv) => {
-            const completed = inv.payoutsCompleted || 0;
-            const total = inv.cyclesTotal || 10;
-            const progressPct = Math.min(100, Math.round((completed / total) * 100));
-            const dailyProfit = inv.dailyProfit || roundCurrency(inv.principal * 0.05);
-            const currentAccrued = inv.accruedReturns || roundCurrency(dailyProfit * completed);
-            const isFinished = inv.status === 'matured' || completed >= total;
+            const telemetry = computeLivePlanTelemetry(inv, nowMs);
+            const endsLabel = new Date(telemetry.maturityMs).toLocaleDateString(undefined, {
+              month: 'short',
+              day: 'numeric',
+            });
+            const countdownText = formatCountdownDuration(telemetry.msUntilNextPayout);
 
             return (
               <div
                 key={inv.investmentId}
                 onClick={() => setSelectedInvestment(inv)}
-                className="bg-[#141416] border border-[#242428] hover:border-slate-700 transition rounded-xl p-3 sm:p-4 flex flex-col justify-between aspect-square cursor-pointer active:scale-[0.98] relative overflow-hidden group shadow-md"
+                className="bg-[#141416] border border-[#242428] hover:border-[#3A3A42] transition rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5 cursor-pointer shadow-md"
               >
                 {/* Header */}
-                <div>
-                  <div className="flex items-center justify-between gap-1 mb-1">
-                    <h3 className="text-xs sm:text-sm font-bold text-white  truncate">
-                      {inv.planName.replace(' PLAN', '')}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-semibold text-white truncate">
+                      {inv.planName}
                     </h3>
+                    <div className="flex items-center gap-1.5 text-xs text-[#8E8E93] mt-0.5 font-mono tabular-nums">
+                      <span>{inv.dailyRate || 5}% Daily</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{telemetry.cyclesTotal} Days</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{telemetry.isFinished ? 'Completed' : `Ends ${endsLabel}`}</span>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <span className="text-[11px] text-[#71717A] block">
+                      {telemetry.isFinished ? 'Status' : telemetry.isDueNow ? 'Status' : 'Next Payout'}
+                    </span>
                     <span
-                      className={`text-[8px] sm:text-[9px] px-1.5 py-0.2 rounded  uppercase font-bold shrink-0 ${
-                        isFinished
-                          ? 'bg-[#222226] text-[#EAEAEA] border border-[#2E2E34]'
-                          : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                      className={`text-xs font-mono tabular-nums font-semibold flex items-center justify-end gap-1 mt-0.5 ${
+                        telemetry.isFinished || telemetry.isDueNow ? 'text-[#4ADE80]' : 'text-[#EAEAEA]'
                       }`}
                     >
-                      {isFinished ? 'DONE' : 'ACTIVE'}
+                      {!telemetry.isFinished && <Clock className="w-3 h-3 text-[#4ADE80] shrink-0" />}
+                      <span>
+                        {telemetry.isFinished
+                          ? 'Matured 100%'
+                          : telemetry.isDueNow
+                            ? 'Settling cycle...'
+                            : countdownText}
+                      </span>
                     </span>
-                  </div>
-
-                  <div className="flex items-baseline justify-between text-[11px] ">
-                    <span className="text-[#8E8E93]">Principal:</span>
-                    <span className="text-white font-bold">${inv.principal.toLocaleString()}</span>
                   </div>
                 </div>
 
-                {/* Center Accrual Telemetry */}
-                <div className="my-auto py-1 text-center">
-                  <div className="flex items-baseline justify-center gap-0.5">
-                    <span className="text-xl sm:text-2xl font-black  text-[#EAEAEA]">
-                      +${dailyProfit.toLocaleString()}
+                {/* Live Accrual Display */}
+                <div className="flex items-baseline justify-between gap-2 pt-3 border-t border-[#1F1F24]">
+                  <div>
+                    <span className="text-[11px] text-[#71717A] block">
+                      {telemetry.isFinished ? 'Total Profit Earned' : 'Live Cycle Accrual'}
                     </span>
-                    <span className="text-[9px]  text-[#8E8E93] uppercase">/DAY</span>
+                    <span className="text-lg sm:text-xl font-bold text-[#4ADE80] font-mono tabular-nums">
+                      {telemetry.isFinished
+                        ? `+$${telemetry.settledReturns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : `+$${telemetry.liveCycleAccrual.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`}
+                    </span>
                   </div>
-
-                  <div className="text-[9px] sm:text-[10px] text-[#D4D4D8]  mt-0.5 flex justify-between px-1">
-                    <span>Paid:</span>
-                    <span className="font-bold text-white">{completed}/{total} Cycles</span>
+                  <div className="text-right font-mono tabular-nums">
+                    <span className="text-[11px] text-[#71717A] block">
+                      {telemetry.payoutsCompleted}/{telemetry.cyclesTotal} Cycles Paid
+                    </span>
+                    <span className="text-xs text-[#D4D4D8] font-medium">
+                      {telemetry.isFinished
+                        ? '100.0% Complete'
+                        : `${telemetry.cycleProgressPct.toFixed(1)}% of +$${telemetry.dailyProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    </span>
                   </div>
+                </div>
 
-                  {/* Progress Bar */}
-                  <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden mt-1">
+                {/* Dual-Layer Progress Bar */}
+                <div className="space-y-1.5">
+                  <div className="w-full h-2 bg-[#1C1C22] rounded-full overflow-hidden flex">
                     <div
-                      className="h-full bg-sky-500 rounded-full transition-all duration-300"
-                      style={{ width: `${progressPct}%` }}
+                      className="h-full bg-[#4ADE80] transition-all duration-300"
+                      style={{
+                        width: `${(telemetry.payoutsCompleted / telemetry.cyclesTotal) * 100}%`,
+                      }}
                     />
+                    {!telemetry.isFinished && (
+                      <div
+                        className="h-full bg-[#4ADE80]/45 transition-all duration-300"
+                        style={{
+                          width: `${Math.max(
+                            0.8,
+                            (telemetry.cycleProgressPct / 100 / telemetry.cyclesTotal) * 100
+                          )}%`,
+                        }}
+                      />
+                    )}
                   </div>
-
-                  <div className="text-[9px] sm:text-[10px] text-white  mt-1 truncate">
-                    Earned: +${currentAccrued.toLocaleString()}
+                  <div className="flex items-center justify-between text-[11px] text-[#71717A] font-mono tabular-nums">
+                    <span>Principal ${inv.principal.toLocaleString()}</span>
+                    <span>
+                      Paid +${telemetry.settledReturns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span>Maturity ${telemetry.maturityTotal.toLocaleString()}</span>
                   </div>
                 </div>
 
-                {/* Bottom Actions */}
-                <div onClick={(e) => e.stopPropagation()}>
-                  {!isFinished ? (
+                {/* Bottom Action / Admin Override */}
+                {!telemetry.isFinished && isAdmin && (
+                  <div onClick={(e) => e.stopPropagation()} className="pt-2 border-t border-[#1F1F24]">
                     <button
-                      onClick={() => handleClaimDaily(inv.investmentId)}
+                      onClick={() => handleClaimDaily(inv)}
                       disabled={isClaiming === inv.investmentId}
-                      className="w-full bg-[#EAEAEA] text-[#111113] hover:bg-sky-500 text-white  text-[10px] sm:text-xs py-1.5 sm:py-2 rounded font-bold transition flex items-center justify-center gap-1 shadow-sm"
+                      className="w-full bg-[#EAEAEA] text-[#111113] hover:bg-white text-xs py-2 rounded-xl font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Zap className="w-3 h-3 fill-white" />
-                      <span>{isClaiming === inv.investmentId ? 'Claiming...' : 'Claim 5%'}</span>
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>
+                        {isClaiming === inv.investmentId
+                          ? 'Settling...'
+                          : `Admin Settle +1 Cycle (${inv.dailyRate || 5}%)`}
+                      </span>
                     </button>
-                  ) : (
-                    <div className="py-1 bg-[#222226] border border-[#2E2E34] rounded text-center text-[9px] sm:text-[10px]  text-[#EAEAEA] font-bold">
-                      ✓ Settled 100%
-                    </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -299,68 +362,88 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
       )}
 
       {/* Contract Detail Inspection Modal */}
-      {selectedInvestment && (
+      {selectedInvestment && selectedTelemetry && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#141416] border border-[#242428] rounded-lg max-w-xl w-full p-6 text-xs  animate-in zoom-in-95 duration-150">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl max-w-xl w-full p-6 text-xs animate-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between border-b border-[#242428] pb-3 mb-4">
-              <div className="flex items-center gap-2">
-                <FileCheck2 className="w-5 h-5 text-[#EAEAEA]" />
+              <div className="flex items-center gap-2.5">
+                <FileCheck2 className="w-5 h-5 text-[#4ADE80]" />
                 <div>
-                  <span className="text-[10px] text-[#8E8E93] block ">
-                    INDEXA CAPITAL • INDEXACAPITALTRADES.COM
+                  <span className="text-[11px] text-[#8E8E93] block">
+                    Indexa Capital Allocation Certificate
                   </span>
-                  <h3 className="text-base font-bold text-white ">
+                  <h3 className="text-base font-bold text-white font-mono">
                     {selectedInvestment.investmentId}
                   </h3>
                 </div>
               </div>
               <button
                 onClick={() => setSelectedInvestment(null)}
-                className="text-[#8E8E93] hover:text-white text-lg p-1"
+                className="text-[#8E8E93] hover:text-white text-lg p-1 cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="bg-[#101012] border border-[#242428] rounded p-4 space-y-2.5 mb-4">
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Plan:</span>
-                <span className="text-white font-bold">{selectedInvestment.planName}</span>
+            <div className="bg-[#101012] border border-[#242428] rounded-xl p-4 space-y-2.5 mb-4 font-mono tabular-nums">
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Plan:</span>
+                <span className="text-white font-bold font-sans">{selectedInvestment.planName}</span>
               </div>
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Principal Deposit:</span>
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Principal Deposit:</span>
                 <span className="text-white font-bold">${selectedInvestment.principal.toLocaleString()}</span>
               </div>
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Daily ROI Rate:</span>
-                <span className="text-[#EAEAEA] font-bold">5.00% Daily</span>
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Daily ROI Rate:</span>
+                <span className="text-[#EAEAEA] font-bold">
+                  {selectedInvestment.dailyRate || 5}% Daily (+${selectedTelemetry.dailyProfit.toLocaleString()})
+                </span>
               </div>
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Cycle Duration:</span>
-                <span className="text-white">{selectedInvestment.durationDays} Days ({selectedInvestment.cyclesTotal} Times)</span>
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Cycle Duration:</span>
+                <span className="text-white">
+                  {selectedInvestment.durationDays} Days ({selectedTelemetry.cyclesTotal} Cycles)
+                </span>
               </div>
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Payouts Completed:</span>
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Payouts Completed:</span>
                 <span className="text-white font-bold">
-                  {selectedInvestment.payoutsCompleted || 0} of {selectedInvestment.cyclesTotal}
+                  {selectedTelemetry.payoutsCompleted} of {selectedTelemetry.cyclesTotal}
                 </span>
               </div>
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Profit Accrued:</span>
-                <span className="text-[#EAEAEA] font-bold">
-                  +${(selectedInvestment.accruedReturns || 0).toLocaleString()}
+              {!selectedTelemetry.isFinished && (
+                <>
+                  <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                    <span className="text-[#8E8E93] font-sans">Next Payout Countdown:</span>
+                    <span className="text-[#4ADE80] font-bold">
+                      {formatCountdownDuration(selectedTelemetry.msUntilNextPayout)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                    <span className="text-[#8E8E93] font-sans">Accruing This Cycle:</span>
+                    <span className="text-[#4ADE80] font-bold">
+                      +${selectedTelemetry.liveCycleAccrual.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 })}
+                    </span>
+                  </div>
+                </>
+              )}
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Paid Profit So Far:</span>
+                <span className="text-[#4ADE80] font-bold">
+                  +${selectedTelemetry.settledReturns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
-              <div className="flex justify-between border-b border-[#242428] pb-1.5">
-                <span className="text-[#8E8E93]">Total Expected Profit:</span>
+              <div className="flex justify-between border-b border-[#1F1F24] pb-1.5">
+                <span className="text-[#8E8E93] font-sans">Total Expected Profit:</span>
                 <span className="text-[#EAEAEA] font-bold">
-                  +${selectedInvestment.expectedReturn.toLocaleString()}
+                  +${selectedTelemetry.expectedReturn.toLocaleString()}
                 </span>
               </div>
               <div className="flex justify-between pt-1 text-sm">
-                <span className="text-[#D4D4D8] font-bold">Total Maturity Return:</span>
-                <span className="text-[#EAEAEA] font-bold">
-                  ${(selectedInvestment.principal + selectedInvestment.expectedReturn).toLocaleString()}
+                <span className="text-[#D4D4D8] font-bold font-sans">Total Maturity Return:</span>
+                <span className="text-white font-bold">
+                  ${selectedTelemetry.maturityTotal.toLocaleString()}
                 </span>
               </div>
             </div>
@@ -369,7 +452,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedInvestment(null)}
-                className="bg-[#101012] hover:bg-[#1C1C1F] border border-[#242428] text-[#D4D4D8] px-4 py-2 rounded transition"
+                className="bg-[#1C1C1F] hover:bg-[#27272B] border border-[#2E2E34] text-white px-4 py-2 rounded-xl font-medium transition cursor-pointer"
               >
                 Close Certificate
               </button>

@@ -7,8 +7,10 @@ import {
   Copy,
   Check,
   History,
+  Clock,
+  XCircle,
 } from 'lucide-react';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { Transaction } from '../types/index.ts';
@@ -29,13 +31,14 @@ export const TransactionsView: React.FC = () => {
     }
 
     const txRef = collection(db, 'transactions');
-    const q = query(txRef, where('userId', '==', currentUid), orderBy('createdAt', 'desc'));
+    const q = query(txRef, where('userId', '==', currentUid));
 
     const unsub = onSnapshot(
       q,
       (snap) => {
         const liveList: Transaction[] = [];
         snap.forEach((d) => liveList.push(d.data() as Transaction));
+        liveList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setTransactions(liveList);
       },
       (err) => {
@@ -214,8 +217,30 @@ export const TransactionsView: React.FC = () => {
                   {isDeposit || isYield ? '+' : '-'}${tx.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <div className="flex items-center justify-end gap-1.5 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]" />
-                  <span className="text-[11px] text-[#71717A] capitalize">Completed</span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      tx.status === 'pending'
+                        ? 'bg-amber-400'
+                        : tx.status === 'rejected'
+                        ? 'bg-[#F87171]'
+                        : 'bg-[#4ADE80]'
+                    }`}
+                  />
+                  <span
+                    className={`text-[11px] capitalize ${
+                      tx.status === 'pending'
+                        ? 'text-amber-400'
+                        : tx.status === 'rejected'
+                        ? 'text-[#F87171]'
+                        : 'text-[#71717A]'
+                    }`}
+                  >
+                    {tx.status === 'pending'
+                      ? 'Pending Review'
+                      : tx.status === 'rejected'
+                      ? 'Declined'
+                      : 'Completed'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -267,10 +292,22 @@ export const TransactionsView: React.FC = () => {
             <div className="py-4 space-y-3">
               <div className="flex justify-between items-center text-xs">
                 <span className="text-[#71717A]">Status</span>
-                <span className="inline-flex items-center gap-1 text-[#4ADE80] font-semibold bg-[#0E2417] border border-[#173E27] px-2 py-0.5 rounded-full text-[11px]">
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Completed</span>
-                </span>
+                {selectedTx.status === 'pending' ? (
+                  <span className="inline-flex items-center gap-1 text-amber-400 font-semibold bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-full text-[11px]">
+                    <Clock className="w-3 h-3" />
+                    <span>Pending Review</span>
+                  </span>
+                ) : selectedTx.status === 'rejected' ? (
+                  <span className="inline-flex items-center gap-1 text-[#F87171] font-semibold bg-rose-500/10 border border-rose-500/30 px-2 py-0.5 rounded-full text-[11px]">
+                    <XCircle className="w-3 h-3" />
+                    <span>Declined</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[#4ADE80] font-semibold bg-[#0E2417] border border-[#173E27] px-2 py-0.5 rounded-full text-[11px]">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Completed</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex justify-between items-center text-xs">

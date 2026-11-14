@@ -17,22 +17,30 @@ import {
   collection,
   query,
   where,
-  orderBy,
   updateDoc,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, testConnection } from '../firebase/config.ts';
 import { handleFirestoreError, OperationType } from '../firebase/errors.ts';
 import {
   UserProfile,
+  UserPinConfig,
   Wallet,
   NotificationItem,
   KYCStatus,
 } from '../types/index.ts';
 import {
+  saveLocalPinConfig,
+  recordUserActivity,
+  setDeviceLockFlag,
+} from '../utils/pinLock.ts';
+import {
   initializeDefaultPlans,
   getOrCreateWallet,
   syncUserReferralAttribution,
+  syncDueUserInvestments,
+  processMaturedInvestments,
 } from '../services/financialEngine.ts';
+import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
   clearPendingReferralCode,
   extractReferralCodeFromUrl,
@@ -62,6 +70,9 @@ interface AuthContextType {
   markNotificationAsRead: (id: string) => Promise<void>;
   refreshWallet: () => Promise<void>;
   updateAvatar: (avatarId: string) => Promise<void>;
+  updatePinConfig: (pinConfig: UserPinConfig | null) => Promise<void>;
+  updateSecurityPreferences: (prefs: { defaultPayoutRail?: string }) => Promise<void>;
+  refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -78,7 +89,7 @@ export function formatFirebaseAuthError(error: unknown): string {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email or password. Check your credentials and try again.';
+      return 'Wrong email or password. Please check and try again.';
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Try signing in instead.';
     case 'auth/weak-password':
@@ -86,24 +97,24 @@ export function formatFirebaseAuthError(error: unknown): string {
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
     case 'auth/user-disabled':
-      return 'This account has been suspended. Contact Indexa Capital compliance.';
+      return 'This account is paused. Please contact support.';
     case 'auth/too-many-requests':
-      return 'Too many failed attempts. Please wait a moment or reset your password.';
+      return 'Too many tries. Please wait a minute or reset your password.';
     case 'auth/popup-closed-by-user':
-      return 'Authentication window was closed before completion.';
+      return 'Sign-in window was closed before finishing.';
     case 'auth/popup-blocked':
-      return 'Popup was blocked by your browser. Allow popups for this site and try again.';
+      return 'Your browser blocked the sign-in window. Please allow popups and try again.';
     case 'auth/cancelled-popup-request':
-      return 'Sign-in request was superseded. Please try again.';
+      return 'Sign-in was replaced by a newer try. Please try again.';
     case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is currently disabled on this project. Enable Email/Password authentication in project settings.';
+      return 'Email sign-in is turned off right now. Please contact support.';
     case 'auth/network-request-failed':
-      return 'Network error while connecting to the authentication gateway. Check your connection and try again.';
+      return 'Internet connection problem. Please check your network and try again.';
     default:
       if (error instanceof Error && error.message) {
         return error.message.replace(/^Firebase:\s*/i, '').replace(/\s*\(auth\/[^)]+\)\.?$/i, '');
       }
-      return 'Authentication failed. Please try again.';
+      return 'Could not sign you in. Please try again.';
   }
 }
 
@@ -210,6 +221,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const userWallet = await getOrCreateWallet(user.uid);
           setWallet(userWallet);
+          recordUserActivity(user.uid);
+          try {
+            localStorage.setItem('indexa_persistent_uid', user.uid);
+          } catch {
+            // Ignore
+          }
         } catch (error) {
           console.error('Error initializing authenticated user profile:', error);
         }
@@ -218,6 +235,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setHasAdminDoc(false);
         setWallet(null);
         setNotifications([]);
+        try {
+          localStorage.removeItem('indexa_persistent_uid');
+        } catch {
+          // Ignore
+        }
       }
 
       setLoading(false);
@@ -285,19 +307,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsub();
   }, [firebaseUser?.uid]);
 
-  // Listen to User Notifications for authenticated user
+  // Listen to User Notifications for authenticated user (sorted client-side to avoid composite index dependency)
   useEffect(() => {
     const currentUid = firebaseUser?.uid;
     if (!currentUid) return;
 
     const notifsRef = collection(db, 'notifications');
-    const q = query(notifsRef, where('userId', '==', currentUid), orderBy('createdAt', 'desc'));
+    const q = query(notifsRef, where('userId', '==', currentUid));
 
     const unsub = onSnapshot(
       q,
       (snap) => {
         const items: NotificationItem[] = [];
         snap.forEach((d) => items.push(d.data() as NotificationItem));
+        items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
         setNotifications(items);
       },
       (error) => {
@@ -315,12 +338,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       hasAdminDoc
   );
 
-  // Sync official plans automatically when an admin signs in
+  // Sync official plans and process due/legacy schedules automatically when an admin signs in
   useEffect(() => {
-    if (firebaseUser && isAdmin) {
-      initializeDefaultPlans().catch(() => {});
-    }
-  }, [firebaseUser, isAdmin]);
+    const adminUid = firebaseUser?.uid;
+    if (!adminUid || !isAdmin) return;
+    initializeDefaultPlans().catch(() => {});
+    processMaturedInvestments(adminUid).catch(() => {});
+    const adminInterval = window.setInterval(() => {
+      processMaturedInvestments(adminUid).catch(() => {});
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(adminInterval);
+  }, [firebaseUser?.uid, isAdmin]);
+
+  // Background 24-hour payout calculation & settlement engine for active user plans
+  useEffect(() => {
+    const currentUid = firebaseUser?.uid;
+    if (!currentUid) return;
+
+    let cancelled = false;
+    const runSync = async () => {
+      try {
+        const res = await syncDueUserInvestments(currentUid);
+        if (!cancelled && res.cyclesSettled > 0) {
+          const firstDetail = res.details[0];
+          triggerHurrayEffect({
+            badge: res.maturedCount > 0 ? 'Plan Completed' : 'Daily Profit Credited',
+            title: `+$${res.totalCredited.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Added`,
+            subtitle:
+              res.maturedCount > 0
+                ? `${res.maturedCount} plan${res.maturedCount > 1 ? 's' : ''} finished and returned principal + profit to your balance.`
+                : res.cyclesSettled === 1 && firstDetail
+                  ? `${firstDetail.planName} cycle ${firstDetail.cycle}/${firstDetail.cyclesTotal} settled automatically.`
+                  : `${res.cyclesSettled} daily plan cycles settled automatically to your balance.`,
+            intensity: res.maturedCount > 0 ? 'grand' : 'standard',
+          });
+        }
+      } catch {
+        // Non-blocking background sync
+      }
+    };
+
+    runSync();
+    const intervalId = window.setInterval(runSync, 60 * 1000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runSync();
+      }
+    };
+    const handleFocus = () => runSync();
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [firebaseUser?.uid]);
 
   const signInWithGoogle = async () => {
     googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -360,6 +436,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    const uid = firebaseUser?.uid;
+    if (uid) {
+      setDeviceLockFlag(uid, false);
+    }
+    try {
+      localStorage.removeItem('indexa_persistent_uid');
+    } catch {
+      // Ignore
+    }
     await signOut(auth);
     setFirebaseUser(null);
     setUserProfile(null);
@@ -409,6 +494,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const refreshProfile = async () => {
+    const currentUid = firebaseUser?.uid;
+    if (!currentUid) return;
+    const snap = await getDoc(doc(db, 'users', currentUid));
+    if (snap.exists()) {
+      setUserProfile(snap.data() as UserProfile);
+    }
+  };
+
   const updateAvatar = async (avatarId: string) => {
     try {
       localStorage.setItem('user_avatar', avatarId);
@@ -424,6 +518,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err) {
       console.warn('Failed to persist avatar to firestore:', err);
+    }
+  };
+
+  const updatePinConfig = async (pinConfig: UserPinConfig | null) => {
+    const currentUid = firebaseUser?.uid;
+    if (!currentUid) return;
+    const resolved: UserPinConfig = pinConfig ?? {
+      enabled: false,
+      hash: '',
+      salt: '',
+      autoLockMinutes: 15,
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalPinConfig(currentUid, resolved.enabled ? resolved : null);
+    setDeviceLockFlag(currentUid, false);
+    recordUserActivity(currentUid);
+    setUserProfile((prev) => (prev ? { ...prev, pinConfig: resolved } : null));
+
+    if (auth.currentUser) {
+      await updateDoc(doc(db, 'users', currentUid), {
+        pinConfig: resolved,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+  };
+
+  const updateSecurityPreferences = async (prefs: { defaultPayoutRail?: string }) => {
+    const currentUid = firebaseUser?.uid;
+    if (!currentUid) return;
+    setUserProfile((prev) => (prev ? { ...prev, ...prefs } : null));
+    if (auth.currentUser) {
+      await updateDoc(doc(db, 'users', currentUid), {
+        ...prefs,
+        updatedAt: new Date().toISOString(),
+      });
     }
   };
 
@@ -448,6 +577,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         markNotificationAsRead,
         refreshWallet,
         updateAvatar,
+        updatePinConfig,
+        updateSecurityPreferences,
+        refreshProfile,
       }}
     >
       {children}

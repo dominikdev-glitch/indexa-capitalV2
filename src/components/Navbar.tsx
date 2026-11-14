@@ -2,6 +2,7 @@ import React from 'react';
 import { Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar } from './AvatarIcons.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface NavbarProps {
   onOpenDeposit: () => void;
@@ -20,7 +21,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { unreadCount, userProfile } = useAuth();
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22]">
+    <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between">
         {/* Left: Brand Logo */}
         <div
@@ -34,8 +35,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           />
         </div>
 
-        {/* Right: Notifications Bell & Profile Avatar */}
+        {/* Right: PWA Install, Notifications Bell & Profile Avatar */}
         <div className="flex items-center gap-2 sm:gap-2.5">
+          <PWAInstallButton variant="compact" />
           <button
             onClick={() => {
               if (onToggleNotifications) onToggleNotifications();

@@ -5,6 +5,7 @@
   html, body {
     min-height: 100%;
     width: 100%;
+    scroll-padding-top: env(safe-area-inset-top, 0px);
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     background-color: #0A0A0B;

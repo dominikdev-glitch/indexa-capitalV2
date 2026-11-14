@@ -33,6 +33,7 @@
         "reservedBalance": { "type": "number" },
         "totalDeposited": { "type": "number" },
         "totalWithdrawn": { "type": "number" },
+        "lastSettledInvestmentId": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string" }
       },
       "required": ["userId", "currency", "availableBalance", "reservedBalance", "updatedAt"]
@@ -73,6 +74,8 @@
         "accruedReturns": { "type": "number" },
         "startDate": { "type": "string" },
         "maturityDate": { "type": "string" },
+        "startAt": { "type": "string" },
+        "nextPayoutAt": { "type": "string" },
         "status": { "type": "string", "enum": ["pending", "active", "matured", "cancelled", "under_review"] },
         "createdAt": { "type": "string" },
         "settledAt": { "type": "string" }

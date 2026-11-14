@@ -1,21 +1,76 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  Auth,
+  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  setPersistence,
+  GoogleAuthProvider,
+} from 'firebase/auth';
+import {
+  Firestore,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDocFromServer,
+} from 'firebase/firestore';
 import { getAnalytics, isSupported } from 'firebase/analytics';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-/* Connect to Firestore - supports both default and custom databases */
-export const db = (firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)')
-  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+/* Connect to Firestore with persistent IndexedDB device cache so state survives offline/restarts */
+let dbInstance: Firestore;
+const customDbId =
+  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? firebaseConfig.firestoreDatabaseId
+    : undefined;
 
-export const auth = getAuth(app);
+try {
+  dbInstance = initializeFirestore(
+    app,
+    {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    customDbId
+  );
+} catch {
+  dbInstance = customDbId ? getFirestore(app, customDbId) : getFirestore(app);
+}
+
+export const db = dbInstance;
+
+/* Initialize Auth with multi-layer device persistence (IndexedDB -> localStorage) so users stay logged in indefinitely */
+let authInstance: Auth;
+try {
+  authInstance = initializeAuth(app, {
+    persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+  });
+} catch {
+  authInstance = getAuth(app);
+  setPersistence(authInstance, indexedDBLocalPersistence)
+    .catch(() => setPersistence(authInstance, browserLocalPersistence))
+    .catch(() => {});
+}
+
+export const auth = authInstance;
 export const googleProvider = new GoogleAuthProvider();
 
-// Safe client-side analytics initialization
+// Request persistent browser/PWA storage permission silently so OS never evicts IndexedDB session tokens
 if (typeof window !== 'undefined') {
+  if (navigator.storage && typeof navigator.storage.persist === 'function') {
+    navigator.storage.persisted().then((alreadyPersisted) => {
+      if (!alreadyPersisted) {
+        navigator.storage.persist().catch(() => {});
+      }
+    }).catch(() => {});
+  }
+
   isSupported().then((supported) => {
     if (supported) {
       getAnalytics(app);

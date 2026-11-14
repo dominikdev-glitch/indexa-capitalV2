@@ -9,6 +9,8 @@ import {
   query,
   where,
   writeBatch,
+  Timestamp,
+  serverTimestamp,
 } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { handleFirestoreError, OperationType } from '../firebase/errors.ts';
@@ -296,7 +298,6 @@ export const QUANTUM_PLANS: InvestmentPlan[] = [
 
 export const ALL_INVESTMENT_PLANS: InvestmentPlan[] = [
   ...DEFAULT_PLANS,
-  ...QUANTUM_PLANS,
 ];
 
 /**
@@ -484,8 +485,8 @@ export const QUANTUM_FAQS = [
   },
   {
     category: 'Investing',
-    question: 'What are the Quantum Investment Plans?',
-    answer: 'We offer the Beginners Plan (3% ROI in 24 hours), Quantum Plan (5% ROI in 5 days), Frequency Plan (7% ROI in 15 days), and Mechanism Plan (10% ROI in 30 days), as well as our 5% Daily ROI cycles.',
+    question: 'What are the available Investment Plans?',
+    answer: 'We offer four fixed-term 5% daily plans: Lite Plan (10 times, $50–$4,999), Standard Plan (20 times, $5,000–$49,999), Pro Plan (30 times, $50,000–$499,999), and VIP Plan (40 times, $500,000–Unlimited).',
   },
   {
     category: 'Investing',
@@ -536,18 +537,161 @@ export function calculateAccruedReturn(
   principal: number,
   startDateStr: string,
   cyclesTotal: number,
-  payoutsCompletedStored?: number
+  payoutsCompletedStored?: number,
+  dailyRatePercent: number = 5
 ): { accruedProfit: number; payoutsCompleted: number; daysRemaining: number } {
   const start = new Date(startDateStr).getTime();
   const now = Date.now();
   const elapsedDays = Math.max(0, (now - start) / (1000 * 60 * 60 * 24));
   const calculatedPayouts = Math.min(cyclesTotal, Math.floor(elapsedDays));
   const payoutsCompleted = Math.max(payoutsCompletedStored || 0, calculatedPayouts);
-  const dailyProfit = roundCurrency(principal * 0.05);
+  const dailyProfit = roundCurrency(principal * (dailyRatePercent / 100));
   const accruedProfit = roundCurrency(payoutsCompleted * dailyProfit);
   const daysRemaining = Math.max(0, cyclesTotal - payoutsCompleted);
 
   return { accruedProfit, payoutsCompleted, daysRemaining };
+}
+
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const inFlightInvestmentSync = new Set<string>();
+
+export function toMillis(value: unknown, fallbackIso?: string): number {
+  if (value && typeof value === 'object') {
+    const maybeTs = value as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof maybeTs.toMillis === 'function') {
+      return maybeTs.toMillis();
+    }
+    if (typeof maybeTs.seconds === 'number') {
+      return maybeTs.seconds * 1000 + Math.floor((maybeTs.nanoseconds || 0) / 1e6);
+    }
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  if (fallbackIso) {
+    const parsedFallback = Date.parse(fallbackIso);
+    if (!Number.isNaN(parsedFallback)) return parsedFallback;
+  }
+  return Date.now();
+}
+
+export function hasFirestoreTimestamp(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const maybeTs = value as { toMillis?: () => number; seconds?: number };
+  return typeof maybeTs.toMillis === 'function' || typeof maybeTs.seconds === 'number';
+}
+
+export interface LivePlanTelemetry {
+  dailyProfit: number;
+  settledReturns: number;
+  liveCycleAccrual: number;
+  totalLiveAccrued: number;
+  expectedReturn: number;
+  maturityTotal: number;
+  payoutsCompleted: number;
+  cyclesTotal: number;
+  cycleProgressPct: number;
+  overallProgressPct: number;
+  msUntilNextPayout: number;
+  nextPayoutMs: number;
+  maturityMs: number;
+  isDueNow: boolean;
+  isFinished: boolean;
+}
+
+export function computeLivePlanTelemetry(
+  inv: Investment,
+  nowMs: number = Date.now()
+): LivePlanTelemetry {
+  const cyclesTotal = Math.max(1, inv.cyclesTotal || inv.durationDays || 10);
+  const payoutsCompleted = Math.min(cyclesTotal, Math.max(0, inv.payoutsCompleted || 0));
+  const effectiveRate = inv.dailyRate || 5;
+  const dailyProfit = inv.dailyProfit || roundCurrency(inv.principal * (effectiveRate / 100));
+  const settledReturns = inv.accruedReturns ?? roundCurrency(dailyProfit * payoutsCompleted);
+  const expectedReturn = inv.expectedReturn || roundCurrency(dailyProfit * cyclesTotal);
+  const maturityTotal = inv.totalMaturityPayout || roundCurrency(inv.principal + expectedReturn);
+  const isFinished = inv.status === 'matured' || payoutsCompleted >= cyclesTotal;
+
+  const startMs = toMillis(inv.startAt, inv.startDate || inv.createdAt);
+  const nextPayoutMs =
+    inv.nextPayoutAt || inv.nextPayoutDate
+      ? toMillis(inv.nextPayoutAt ?? inv.nextPayoutDate, inv.maturityDate)
+      : startMs + (payoutsCompleted + 1) * ONE_DAY_MS;
+  const maturityMs = inv.maturityDate
+    ? toMillis(inv.maturityDate)
+    : startMs + cyclesTotal * ONE_DAY_MS;
+
+  if (isFinished) {
+    return {
+      dailyProfit,
+      settledReturns,
+      liveCycleAccrual: 0,
+      totalLiveAccrued: Math.max(settledReturns, expectedReturn),
+      expectedReturn,
+      maturityTotal,
+      payoutsCompleted,
+      cyclesTotal,
+      cycleProgressPct: 100,
+      overallProgressPct: 100,
+      msUntilNextPayout: 0,
+      nextPayoutMs,
+      maturityMs,
+      isDueNow: false,
+      isFinished: true,
+    };
+  }
+
+  const msUntilNextPayout = Math.max(0, nextPayoutMs - nowMs);
+  const isDueNow = msUntilNextPayout === 0;
+  const cycleStartMs = nextPayoutMs - ONE_DAY_MS;
+  const elapsedInCycle = Math.min(ONE_DAY_MS, Math.max(0, nowMs - cycleStartMs));
+  const cycleRatio = Math.min(1, Math.max(0, elapsedInCycle / ONE_DAY_MS));
+  const cycleProgressPct = Math.round(cycleRatio * 1000) / 10;
+  const liveCycleAccrual = Math.round(dailyProfit * cycleRatio * 10000) / 10000;
+  const overallProgressPct = Math.min(
+    100,
+    Math.round(((payoutsCompleted + cycleRatio) / cyclesTotal) * 1000) / 10
+  );
+  const totalLiveAccrued = Math.min(
+    expectedReturn,
+    Math.round((settledReturns + liveCycleAccrual) * 10000) / 10000
+  );
+
+  return {
+    dailyProfit,
+    settledReturns,
+    liveCycleAccrual,
+    totalLiveAccrued,
+    expectedReturn,
+    maturityTotal,
+    payoutsCompleted,
+    cyclesTotal,
+    cycleProgressPct,
+    overallProgressPct,
+    msUntilNextPayout,
+    nextPayoutMs,
+    maturityMs,
+    isDueNow,
+    isFinished: false,
+  };
+}
+
+export function formatCountdownDuration(ms: number): string {
+  if (ms <= 0) return 'Due now';
+  const totalSeconds = Math.floor(ms / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (days > 0) {
+    return `${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
+  }
+  return `${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`;
 }
 
 /**
@@ -560,6 +704,9 @@ export async function initializeDefaultPlans(): Promise<void> {
     for (const plan of DEFAULT_PLANS) {
       const dRef = doc(db, 'investmentPlans', plan.planId);
       batch.set(dRef, plan, { merge: true });
+    }
+    for (const legacyPlan of QUANTUM_PLANS) {
+      batch.delete(doc(db, 'investmentPlans', legacyPlan.planId));
     }
     await batch.commit();
   } catch (error) {
@@ -656,7 +803,7 @@ export async function createInvestmentPosition(params: {
     planId: plan.planId,
     planName: plan.name,
     principal: roundedAmount,
-    dailyRate: 5,
+    dailyRate: plan.dailyRate,
     dailyProfit,
     rateSnapshot: plan.dailyRate,
     durationDays: plan.durationDays,
@@ -668,6 +815,8 @@ export async function createInvestmentPosition(params: {
     startDate: startDate.toISOString(),
     maturityDate: maturityDate.toISOString(),
     nextPayoutDate: nextPayoutDate.toISOString(),
+    startAt: serverTimestamp(),
+    nextPayoutAt: Timestamp.fromMillis(nextPayoutDate.getTime()),
     status: 'active',
     createdAt: nowIso,
     assetClass: plan.assetClass,
@@ -681,7 +830,7 @@ export async function createInvestmentPosition(params: {
     currency: 'USD',
     status: 'completed',
     reference: investmentId,
-    description: `Allocated $${roundedAmount.toLocaleString()} into ${plan.name} (5% Daily x ${plan.cyclesTotal} Days)`,
+    description: `Allocated $${roundedAmount.toLocaleString()} into ${plan.name} (${plan.dailyRate}% Daily x ${plan.cyclesTotal} Days)`,
     createdAt: nowIso,
     completedAt: nowIso,
   };
@@ -785,7 +934,7 @@ export async function createInvestmentPosition(params: {
         if (!t.uid || t.uid === userId) continue;
         const commAmount = roundCurrency(roundedAmount * (t.rate / 100));
         if (commAmount <= 0) continue;
-        const commissionId = `RCOM-${Date.now()}-T${t.tier}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        const commissionId = `RCOM-INV-${investmentId}-T${t.tier}`;
         const commDoc: ReferralCommission = {
           commissionId,
           referrerUid: t.uid,
@@ -813,7 +962,7 @@ export async function createInvestmentPosition(params: {
 }
 
 /**
- * Request Crypto Deposit to Official Wallets
+ * Request Crypto Deposit to Official Wallets (ALWAYS Pending until Admin or Backend Crypto Bot Confirms)
  */
 export async function requestCryptoDeposit(params: {
   userId: string;
@@ -824,9 +973,44 @@ export async function requestCryptoDeposit(params: {
 }): Promise<{ transaction: Transaction; depositReference: string }> {
   const { userId, amountUsd, cryptoWallet, txHash, proofNote } = params;
   const roundedAmount = roundCurrency(amountUsd);
+
+  if (!auth.currentUser || auth.currentUser.uid !== userId) {
+    throw new Error('Authentication required before submitting a deposit proof.');
+  }
+  if (!Number.isFinite(roundedAmount) || roundedAmount < cryptoWallet.minDepositUsd) {
+    throw new Error(`Minimum deposit for ${cryptoWallet.symbol} is $${cryptoWallet.minDepositUsd} USD.`);
+  }
+
+  const cleanHash = (txHash || '').trim();
+  if (cleanHash.length < 12 || !/^[a-zA-Z0-9xX:_-]{12,140}$/.test(cleanHash)) {
+    throw new Error('Please enter a valid blockchain transaction hash / TXID (at least 12 characters).');
+  }
+
+  // Prevent duplicate TXID submission by checking existing deposits from this user
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, 'transactions'), where('userId', '==', userId))
+    );
+    const duplicate = existingSnap.docs.some((d) => {
+      const data = d.data() as Transaction;
+      return (
+        data.type === 'deposit' &&
+        data.status !== 'rejected' &&
+        (data.txHash || '').trim().toLowerCase() === cleanHash.toLowerCase()
+      );
+    });
+    if (duplicate) {
+      throw new Error('This transaction hash / TXID has already been submitted and is awaiting confirmation or completed.');
+    }
+  } catch (dupErr) {
+    if (dupErr instanceof Error && dupErr.message.includes('already been submitted')) {
+      throw dupErr;
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const depositReference = `IDX-DEP-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-  const transactionId = `TX-${Date.now()}`;
+  const transactionId = `TX-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
 
   const transaction: Transaction = {
     transactionId,
@@ -839,22 +1023,43 @@ export async function requestCryptoDeposit(params: {
     cryptoCurrency: cryptoWallet.currency,
     cryptoNetwork: cryptoWallet.network,
     cryptoAddress: cryptoWallet.address,
-    txHash: txHash || '',
-    proofNote: proofNote || '',
-    description: `Crypto Deposit via ${cryptoWallet.name} (${cryptoWallet.network}) to ${cryptoWallet.address.substring(0, 10)}...`,
+    txHash: cleanHash,
+    proofNote: proofNote || `Submitted for admin/node verification on ${cryptoWallet.network}`,
+    description: `Crypto Deposit (${cryptoWallet.name} · ${cryptoWallet.network}) — Pending Confirmation`,
     createdAt: nowIso,
   };
 
-  if (!auth.currentUser || userId.startsWith('demo-')) {
-    return { transaction, depositReference };
-  }
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'transactions', transactionId), transaction);
+  batch.set(doc(db, 'notifications', `NOTIF-${Date.now()}`), {
+    id: `NOTIF-${Date.now()}`,
+    userId,
+    title: 'Deposit Proof Received (Pending Confirmation)',
+    message: `Deposit ${depositReference} for $${roundedAmount.toLocaleString()} (${cryptoWallet.symbol}) is queued for blockchain & admin verification.`,
+    type: 'deposit',
+    read: false,
+    createdAt: nowIso,
+  } as NotificationItem);
+  batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+    logId: `LOG-${Date.now()}`,
+    actorId: userId,
+    action: 'SUBMIT_CRYPTO_DEPOSIT_PROOF',
+    targetId: transactionId,
+    timestamp: nowIso,
+    metadata: JSON.stringify({
+      amount: roundedAmount,
+      reference: depositReference,
+      crypto: cryptoWallet.symbol,
+      network: cryptoWallet.network,
+      txHash: cleanHash,
+    }),
+  } as AuditLog);
 
   try {
-    await setDoc(doc(db, 'transactions', transactionId), transaction);
+    await batch.commit();
     return { transaction, depositReference };
   } catch (error) {
-    console.warn('Crypto deposit firestore fallback:', error);
-    return { transaction, depositReference };
+    handleFirestoreError(error, OperationType.WRITE, `transactions/${transactionId}`);
   }
 }
 
@@ -975,6 +1180,12 @@ export async function settleDepositWebhook(
         const commAmount = roundCurrency(tx.amount * (t.rate / 100));
         if (commAmount <= 0) continue;
 
+        const commId = `RCOM-DEP-${transactionId}-T${t.tier}`;
+        const existingCommSnap = await getDoc(doc(db, 'referralCommissions', commId));
+        if (existingCommSnap.exists() && (existingCommSnap.data() as ReferralCommission).status === 'credited') {
+          continue; // Idempotent guard
+        }
+
         const refWalletRef = doc(db, 'wallets', t.uid);
         const refWalletSnap = await getDoc(refWalletRef);
         const refWallet: Wallet = refWalletSnap.exists()
@@ -989,11 +1200,10 @@ export async function settleDepositWebhook(
               updatedAt: nowIso,
             };
 
-        const commId = `RCOM-${Date.now()}-T${t.tier}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-        const commTxId = `TX-REF-${Date.now()}-T${t.tier}`;
-        const commLedDr = `LED-DR-REF-${Date.now()}-T${t.tier}`;
-        const commLedCr = `LED-CR-REF-${Date.now()}-T${t.tier}`;
-        const commNotifId = `NOTIF-REF-${Date.now()}-T${t.tier}`;
+        const commTxId = `TX-REF-${transactionId}-T${t.tier}`;
+        const commLedDr = `LED-DR-REF-${transactionId}-T${t.tier}`;
+        const commLedCr = `LED-CR-REF-${transactionId}-T${t.tier}`;
+        const commNotifId = `NOTIF-REF-${transactionId}-T${t.tier}`;
 
         batch.set(refWalletRef, {
           ...refWallet,
@@ -1129,11 +1339,17 @@ export async function claimDailyPayout(investmentId: string): Promise<{
     throw new Error('All cycles for this plan have already been paid');
   }
 
-  const dailyProfit = roundCurrency(inv.principal * 0.05);
+  const effectiveRate = inv.dailyRate || 5;
+  const dailyProfit = inv.dailyProfit || roundCurrency(inv.principal * (effectiveRate / 100));
   const newPayoutsCount = currentCount + 1;
   const isFullyMatured = newPayoutsCount >= inv.cyclesTotal;
 
   const nowIso = new Date().toISOString();
+  const baseNextMs =
+    inv.nextPayoutAt || inv.nextPayoutDate
+      ? toMillis(inv.nextPayoutAt ?? inv.nextPayoutDate)
+      : Date.now();
+  const advancedNextMs = baseNextMs + ONE_DAY_MS;
   const txId = `TX-DAILY-${Date.now()}`;
   const ledgerDr = `LED-DR-DAILY-${Date.now()}`;
   const ledgerCr = `LED-CR-DAILY-${Date.now()}`;
@@ -1151,6 +1367,9 @@ export async function claimDailyPayout(investmentId: string): Promise<{
     payoutsCompleted: newPayoutsCount,
     accruedReturns: roundCurrency((inv.accruedReturns || 0) + dailyProfit),
     lastPayoutDate: nowIso,
+    nextPayoutDate: new Date(advancedNextMs).toISOString(),
+    nextPayoutAt: Timestamp.fromMillis(advancedNextMs),
+    updatedAt: nowIso,
     status: isFullyMatured ? 'matured' : 'active',
     ...(isFullyMatured ? { settledAt: nowIso, settlementReference: `SETTLE-${inv.investmentId}` } : {}),
   });
@@ -1171,7 +1390,7 @@ export async function claimDailyPayout(investmentId: string): Promise<{
     reference: `${inv.investmentId}-DAY-${newPayoutsCount}`,
     description: isFullyMatured
       ? `Final Cycle & Principal Return: ${inv.planName} (Cycle ${newPayoutsCount}/${inv.cyclesTotal} + $${inv.principal.toLocaleString()} Principal)`
-      : `Daily 5% ROI: ${inv.planName} (Cycle ${newPayoutsCount} of ${inv.cyclesTotal})`,
+      : `Daily ${effectiveRate}% ROI: ${inv.planName} (Cycle ${newPayoutsCount} of ${inv.cyclesTotal})`,
     createdAt: nowIso,
     completedAt: nowIso,
   };
@@ -1198,16 +1417,16 @@ export async function claimDailyPayout(investmentId: string): Promise<{
     credit: payoutTotalToUser,
     currency: 'USD',
     createdAt: nowIso,
-    memo: `Daily 5% profit credited to user balance for ${inv.investmentId}`,
+    memo: `Daily ${effectiveRate}% profit credited to user balance for ${inv.investmentId}`,
   } as LedgerEntry);
 
   batch.set(doc(db, 'notifications', `NOTIF-${Date.now()}`), {
     id: `NOTIF-${Date.now()}`,
     userId: inv.userId,
-    title: isFullyMatured ? 'Plan Completed & Settled' : 'Daily 5% ROI Credited',
+    title: isFullyMatured ? 'Plan Completed & Settled' : `Daily ${effectiveRate}% ROI Credited`,
     message: isFullyMatured
       ? `Congratulations! ${inv.planName} has completed all ${inv.cyclesTotal} cycles. $${payoutTotalToUser.toLocaleString()} credited to your balance.`
-      : `Received 5% daily profit ($${dailyProfit.toLocaleString()}) for cycle ${newPayoutsCount}/${inv.cyclesTotal}.`,
+      : `Received ${effectiveRate}% daily profit ($${dailyProfit.toLocaleString()}) for cycle ${newPayoutsCount}/${inv.cyclesTotal}.`,
     type: isFullyMatured ? 'maturity' : 'investment',
     read: false,
     createdAt: nowIso,
@@ -1218,9 +1437,214 @@ export async function claimDailyPayout(investmentId: string): Promise<{
   return { paidAmount: payoutTotalToUser, newPayoutsCount, isFullyMatured };
 }
 
+export interface AutoSyncResult {
+  cyclesSettled: number;
+  maturedCount: number;
+  totalCredited: number;
+  details: Array<{
+    planName: string;
+    amount: number;
+    cycle: number;
+    cyclesTotal: number;
+    matured: boolean;
+  }>;
+}
+
 /**
- * Automated Maturity Processing Engine
- * Settle all matured investments or execute due daily returns
+ * Automated Background 24h Cycle Settlement for the signed-in user.
+ * Enforced server-side via Firestore rules (`request.time >= existing().nextPayoutAt` + `getAfter()` atomic ledger).
+ */
+export async function syncDueUserInvestments(userId: string): Promise<AutoSyncResult> {
+  const empty: AutoSyncResult = { cyclesSettled: 0, maturedCount: 0, totalCredited: 0, details: [] };
+  if (!userId || !auth.currentUser || auth.currentUser.uid !== userId || userId.startsWith('demo-')) {
+    return empty;
+  }
+  if (inFlightInvestmentSync.has(userId)) {
+    return empty;
+  }
+
+  inFlightInvestmentSync.add(userId);
+  let cyclesSettled = 0;
+  let maturedCount = 0;
+  let totalCredited = 0;
+  const details: AutoSyncResult['details'] = [];
+
+  try {
+    const invSnap = await getDocs(
+      query(collection(db, 'investments'), where('userId', '==', userId))
+    );
+    const activePositions: Investment[] = [];
+    invSnap.forEach((d) => {
+      const data = d.data() as Investment;
+      if (data.status === 'active') {
+        activePositions.push(data);
+      }
+    });
+
+    if (activePositions.length === 0) {
+      return empty;
+    }
+
+    const walletRef = doc(db, 'wallets', userId);
+    const walletSnap = await getDoc(walletRef);
+    if (!walletSnap.exists()) {
+      return empty;
+    }
+    const initialWallet = walletSnap.data() as Wallet;
+    let walletAvailable = initialWallet.availableBalance;
+    let walletReserved = initialWallet.reservedBalance;
+
+    for (const inv of activePositions) {
+      if (!hasFirestoreTimestamp(inv.nextPayoutAt)) {
+        continue;
+      }
+
+      const cyclesTotal = Math.max(1, inv.cyclesTotal || inv.durationDays || 10);
+      const effectiveRate = inv.dailyRate || 5;
+      const dailyProfit = inv.dailyProfit || roundCurrency(inv.principal * (effectiveRate / 100));
+
+      let currentPayouts = inv.payoutsCompleted || 0;
+      let currentAccrued = inv.accruedReturns || 0;
+      let nextMs = toMillis(inv.nextPayoutAt);
+
+      while (currentPayouts < cyclesTotal && Date.now() >= nextMs) {
+        const newPayoutsCount = currentPayouts + 1;
+        const isFullyMatured = newPayoutsCount >= cyclesTotal;
+        const nextCycleMs = nextMs + ONE_DAY_MS;
+        const newAccrued = roundCurrency(currentAccrued + dailyProfit);
+        const payoutTotalToUser = isFullyMatured
+          ? roundCurrency(dailyProfit + inv.principal)
+          : dailyProfit;
+        const nextAvail = roundCurrency(walletAvailable + payoutTotalToUser);
+        const nextRes = isFullyMatured
+          ? roundCurrency(Math.max(0, walletReserved - inv.principal))
+          : walletReserved;
+        const nowIso = new Date().toISOString();
+
+        const txId = `TX-AUTO-${inv.investmentId}-C${newPayoutsCount}`;
+        const ledDr = `LED-DR-AUTO-${inv.investmentId}-C${newPayoutsCount}`;
+        const ledCr = `LED-CR-AUTO-${inv.investmentId}-C${newPayoutsCount}`;
+        const notifId = `NOTIF-AUTO-${inv.investmentId}-C${newPayoutsCount}`;
+
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'investments', inv.investmentId), {
+          payoutsCompleted: newPayoutsCount,
+          accruedReturns: newAccrued,
+          lastPayoutDate: nowIso,
+          nextPayoutDate: new Date(nextCycleMs).toISOString(),
+          nextPayoutAt: Timestamp.fromMillis(nextCycleMs),
+          status: isFullyMatured ? 'matured' : 'active',
+          updatedAt: nowIso,
+          ...(isFullyMatured
+            ? { settledAt: nowIso, settlementReference: `SETTLE-${inv.investmentId}` }
+            : {}),
+        });
+
+        batch.update(walletRef, {
+          availableBalance: nextAvail,
+          reservedBalance: nextRes,
+          lastSettledInvestmentId: inv.investmentId,
+          updatedAt: nowIso,
+        });
+
+        batch.set(doc(db, 'transactions', txId), {
+          transactionId: txId,
+          userId,
+          type: isFullyMatured ? 'maturity_payout' : 'daily_roi_payout',
+          amount: payoutTotalToUser,
+          currency: 'USD',
+          status: 'completed',
+          reference: `${inv.investmentId}-DAY-${newPayoutsCount}`,
+          description: isFullyMatured
+            ? `Final Cycle & Principal Return: ${inv.planName} (Cycle ${newPayoutsCount}/${cyclesTotal} + $${inv.principal.toLocaleString()} Principal)`
+            : `Auto Daily ${effectiveRate}% ROI: ${inv.planName} (Cycle ${newPayoutsCount} of ${cyclesTotal})`,
+          createdAt: nowIso,
+          completedAt: nowIso,
+        } as Transaction);
+
+        batch.set(doc(db, 'ledgerEntries', ledDr), {
+          entryId: ledDr,
+          accountId: 'INDEXA_TRADING_RESERVE',
+          transactionId: txId,
+          entryType: 'debit',
+          debit: payoutTotalToUser,
+          credit: 0,
+          currency: 'USD',
+          createdAt: nowIso,
+          memo: `Auto 24h yield settlement for ${inv.investmentId} cycle ${newPayoutsCount}`,
+        } as LedgerEntry);
+
+        batch.set(doc(db, 'ledgerEntries', ledCr), {
+          entryId: ledCr,
+          accountId: userId,
+          transactionId: txId,
+          entryType: 'credit',
+          debit: 0,
+          credit: payoutTotalToUser,
+          currency: 'USD',
+          createdAt: nowIso,
+          memo: `Auto 24h yield credited for ${inv.investmentId} cycle ${newPayoutsCount}`,
+        } as LedgerEntry);
+
+        batch.set(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId,
+          title: isFullyMatured ? 'Plan Matured & Settled' : `Auto ${effectiveRate}% Return Credited`,
+          message: isFullyMatured
+            ? `${inv.planName} finished all ${cyclesTotal} cycles. $${payoutTotalToUser.toLocaleString()} was added to your balance.`
+            : `Cycle ${newPayoutsCount}/${cyclesTotal} settled for ${inv.planName}. +$${dailyProfit.toLocaleString()} added to your balance.`,
+          type: isFullyMatured ? 'maturity' : 'investment',
+          read: false,
+          createdAt: nowIso,
+        } as NotificationItem);
+
+        try {
+          await batch.commit();
+        } catch (cycleErr) {
+          console.warn(`Auto-settlement paused for ${inv.investmentId} cycle ${newPayoutsCount}:`, cycleErr);
+          break;
+        }
+
+        currentPayouts = newPayoutsCount;
+        currentAccrued = newAccrued;
+        nextMs = nextCycleMs;
+        walletAvailable = nextAvail;
+        walletReserved = nextRes;
+        cyclesSettled++;
+        if (isFullyMatured) maturedCount++;
+        totalCredited = roundCurrency(totalCredited + payoutTotalToUser);
+        details.push({
+          planName: inv.planName,
+          amount: payoutTotalToUser,
+          cycle: newPayoutsCount,
+          cyclesTotal,
+          matured: isFullyMatured,
+        });
+      }
+    }
+
+    return {
+      cyclesSettled,
+      maturedCount,
+      totalCredited: roundCurrency(totalCredited),
+      details,
+    };
+  } catch (err) {
+    console.warn('Auto investment sync notice:', err);
+    return {
+      cyclesSettled,
+      maturedCount,
+      totalCredited: roundCurrency(totalCredited),
+      details,
+    };
+  } finally {
+    inFlightInvestmentSync.delete(userId);
+  }
+}
+
+/**
+ * Automated Maturity Processing Engine (Admin)
+ * Backfills missing 24h timestamps on legacy active plans and settles ONLY genuinely elapsed 24h cycles.
  */
 export async function processMaturedInvestments(actorId: string = 'SCHEDULED_MATURITY_ENGINE'): Promise<{
   settledCount: number;
@@ -1236,66 +1660,132 @@ export async function processMaturedInvestments(actorId: string = 'SCHEDULED_MAT
 
     for (const docSnap of snap.docs) {
       const inv = docSnap.data() as Investment;
-      const matDate = new Date(inv.maturityDate);
-      const isPastMaturity = matDate <= new Date();
+      const startMs = toMillis(inv.startAt, inv.startDate || inv.createdAt);
+      const cyclesTotal = Math.max(1, inv.cyclesTotal || inv.durationDays || 10);
+      const effectiveRate = inv.dailyRate || 5;
+      const dailyProfit = inv.dailyProfit || roundCurrency(inv.principal * (effectiveRate / 100));
 
-      if (isPastMaturity || (inv.payoutsCompleted || 0) < inv.cyclesTotal) {
-        // Fast finish or daily credit
-        const remainingPayouts = inv.cyclesTotal - (inv.payoutsCompleted || 0);
-        const dailyProfit = roundCurrency(inv.principal * 0.05);
-        const remainingYield = roundCurrency(dailyProfit * remainingPayouts);
-        const totalPayout = roundCurrency(remainingYield + inv.principal);
+      let currentPayouts = inv.payoutsCompleted || 0;
+      let currentAccrued = inv.accruedReturns || 0;
+      let nextMs = inv.nextPayoutAt
+        ? toMillis(inv.nextPayoutAt)
+        : startMs + (currentPayouts + 1) * ONE_DAY_MS;
 
-        const walletRef = doc(db, 'wallets', inv.userId);
-        const walletSnap = await getDoc(walletRef);
-        if (!walletSnap.exists()) continue;
-        const wallet = walletSnap.data() as Wallet;
+      // Backfill Firestore Timestamp fields for legacy positions so client 24h scheduler works seamlessly
+      if (!hasFirestoreTimestamp(inv.nextPayoutAt) || !hasFirestoreTimestamp(inv.startAt)) {
+        await updateDoc(doc(db, 'investments', inv.investmentId), {
+          startAt: hasFirestoreTimestamp(inv.startAt) ? inv.startAt : Timestamp.fromMillis(startMs),
+          nextPayoutAt: Timestamp.fromMillis(nextMs),
+          nextPayoutDate: new Date(nextMs).toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
 
+      const walletRef = doc(db, 'wallets', inv.userId);
+      const walletSnap = await getDoc(walletRef);
+      if (!walletSnap.exists()) continue;
+      const initialWallet = walletSnap.data() as Wallet;
+      let walletAvailable = initialWallet.availableBalance;
+      let walletReserved = initialWallet.reservedBalance;
+
+      while (currentPayouts < cyclesTotal && Date.now() >= nextMs) {
+        const newPayoutsCount = currentPayouts + 1;
+        const isFullyMatured = newPayoutsCount >= cyclesTotal;
+        const nextCycleMs = nextMs + ONE_DAY_MS;
+        const newAccrued = roundCurrency(currentAccrued + dailyProfit);
+        const payoutTotalToUser = isFullyMatured
+          ? roundCurrency(dailyProfit + inv.principal)
+          : dailyProfit;
+        const nextAvail = roundCurrency(walletAvailable + payoutTotalToUser);
+        const nextRes = isFullyMatured
+          ? roundCurrency(Math.max(0, walletReserved - inv.principal))
+          : walletReserved;
         const nowIso = new Date().toISOString();
-        const txId = `TX-SETTLE-${Date.now()}`;
-        const settlementRef = `SETTLE-${inv.investmentId}-${Date.now().toString().slice(-4)}`;
+
+        const txId = `TX-ENG-${inv.investmentId}-C${newPayoutsCount}`;
+        const ledDr = `LED-DR-ENG-${inv.investmentId}-C${newPayoutsCount}`;
+        const ledCr = `LED-CR-ENG-${inv.investmentId}-C${newPayoutsCount}`;
+        const notifId = `NOTIF-ENG-${inv.investmentId}-C${newPayoutsCount}`;
 
         const batch = writeBatch(db);
         batch.update(doc(db, 'investments', inv.investmentId), {
-          status: 'matured',
-          payoutsCompleted: inv.cyclesTotal,
-          accruedReturns: inv.expectedReturn,
-          settledAt: nowIso,
-          settlementReference: settlementRef,
+          status: isFullyMatured ? 'matured' : 'active',
+          payoutsCompleted: newPayoutsCount,
+          accruedReturns: newAccrued,
+          lastPayoutDate: nowIso,
+          nextPayoutDate: new Date(nextCycleMs).toISOString(),
+          nextPayoutAt: Timestamp.fromMillis(nextCycleMs),
+          updatedAt: nowIso,
+          ...(isFullyMatured
+            ? { settledAt: nowIso, settlementReference: `SETTLE-${inv.investmentId}` }
+            : {}),
         });
 
         batch.update(walletRef, {
-          availableBalance: roundCurrency(wallet.availableBalance + totalPayout),
-          reservedBalance: roundCurrency(Math.max(0, wallet.reservedBalance - inv.principal)),
+          availableBalance: nextAvail,
+          reservedBalance: nextRes,
           updatedAt: nowIso,
         });
 
         batch.set(doc(db, 'transactions', txId), {
           transactionId: txId,
           userId: inv.userId,
-          type: 'maturity_payout',
-          amount: totalPayout,
+          type: isFullyMatured ? 'maturity_payout' : 'daily_roi_payout',
+          amount: payoutTotalToUser,
           currency: 'USD',
           status: 'completed',
-          reference: settlementRef,
-          description: `Full Maturity Settlement: ${inv.planName} (${inv.cyclesTotal} Cycles x 5% Daily + Principal)`,
+          reference: `${inv.investmentId}-DAY-${newPayoutsCount}`,
+          description: isFullyMatured
+            ? `Maturity Settlement: ${inv.planName} (Cycle ${newPayoutsCount}/${cyclesTotal} + Principal)`
+            : `Automated Daily ${effectiveRate}% ROI: ${inv.planName} (Cycle ${newPayoutsCount}/${cyclesTotal})`,
           createdAt: nowIso,
           completedAt: nowIso,
         } as Transaction);
 
-        batch.set(doc(db, 'notifications', `NOTIF-${Date.now()}`), {
-          id: `NOTIF-${Date.now()}`,
+        batch.set(doc(db, 'ledgerEntries', ledDr), {
+          entryId: ledDr,
+          accountId: 'INDEXA_TRADING_RESERVE',
+          transactionId: txId,
+          entryType: 'debit',
+          debit: payoutTotalToUser,
+          credit: 0,
+          currency: 'USD',
+          createdAt: nowIso,
+          memo: `Scheduled cycle ${newPayoutsCount} payout (${actorId})`,
+        } as LedgerEntry);
+
+        batch.set(doc(db, 'ledgerEntries', ledCr), {
+          entryId: ledCr,
+          accountId: inv.userId,
+          transactionId: txId,
+          entryType: 'credit',
+          debit: 0,
+          credit: payoutTotalToUser,
+          currency: 'USD',
+          createdAt: nowIso,
+          memo: `Scheduled cycle ${newPayoutsCount} return credited`,
+        } as LedgerEntry);
+
+        batch.set(doc(db, 'notifications', notifId), {
+          id: notifId,
           userId: inv.userId,
-          title: 'Full Investment Cycle Matured',
-          message: `${inv.planName} completed all cycles. $${totalPayout.toLocaleString()} has been credited to your available balance.`,
-          type: 'maturity',
+          title: isFullyMatured ? 'Full Investment Cycle Matured' : `Daily ${effectiveRate}% ROI Credited`,
+          message: isFullyMatured
+            ? `${inv.planName} completed all cycles. $${payoutTotalToUser.toLocaleString()} has been credited to your available balance.`
+            : `Cycle ${newPayoutsCount}/${cyclesTotal} settled for ${inv.planName}. +$${dailyProfit.toLocaleString()} credited to your balance.`,
+          type: isFullyMatured ? 'maturity' : 'investment',
           read: false,
           createdAt: nowIso,
         } as NotificationItem);
 
         await batch.commit();
+        currentPayouts = newPayoutsCount;
+        currentAccrued = newAccrued;
+        nextMs = nextCycleMs;
+        walletAvailable = nextAvail;
+        walletReserved = nextRes;
         settledCount++;
-        totalSettledAmount += totalPayout;
+        totalSettledAmount += payoutTotalToUser;
       }
     }
 
@@ -1306,7 +1796,7 @@ export async function processMaturedInvestments(actorId: string = 'SCHEDULED_MAT
 }
 
 /**
- * Force mature or fast forward position (Developer testing)
+ * Force mature a single specific position immediately (Admin)
  */
 export async function forceMatureInvestment(investmentId: string, adminId: string): Promise<void> {
   const invRef = doc(db, 'investments', investmentId);
@@ -1319,9 +1809,100 @@ export async function forceMatureInvestment(investmentId: string, adminId: strin
     throw new Error(`Investment is already ${inv.status}`);
   }
 
-  const pastDate = new Date(Date.now() - 5000).toISOString();
-  await updateDoc(invRef, { maturityDate: pastDate });
-  await processMaturedInvestments(adminId);
+  const cyclesTotal = Math.max(1, inv.cyclesTotal || inv.durationDays || 10);
+  const remainingPayouts = Math.max(0, cyclesTotal - (inv.payoutsCompleted || 0));
+  const effectiveRate = inv.dailyRate || 5;
+  const dailyProfit = inv.dailyProfit || roundCurrency(inv.principal * (effectiveRate / 100));
+  const remainingYield = roundCurrency(dailyProfit * remainingPayouts);
+  const totalPayout = roundCurrency(remainingYield + inv.principal);
+
+  const walletRef = doc(db, 'wallets', inv.userId);
+  const walletSnap = await getDoc(walletRef);
+  if (!walletSnap.exists()) {
+    throw new Error('Investor wallet not found');
+  }
+  const wallet = walletSnap.data() as Wallet;
+
+  const nowIso = new Date().toISOString();
+  const txId = `TX-SETTLE-${Date.now()}`;
+  const ledDr = `LED-DR-SETTLE-${Date.now()}`;
+  const ledCr = `LED-CR-SETTLE-${Date.now()}`;
+  const settlementRef = `SETTLE-${inv.investmentId}-${Date.now().toString().slice(-4)}`;
+
+  const batch = writeBatch(db);
+  batch.update(invRef, {
+    status: 'matured',
+    payoutsCompleted: cyclesTotal,
+    accruedReturns: inv.expectedReturn || roundCurrency(dailyProfit * cyclesTotal),
+    lastPayoutDate: nowIso,
+    settledAt: nowIso,
+    settlementReference: settlementRef,
+    updatedAt: nowIso,
+  });
+
+  batch.update(walletRef, {
+    availableBalance: roundCurrency(wallet.availableBalance + totalPayout),
+    reservedBalance: roundCurrency(Math.max(0, wallet.reservedBalance - inv.principal)),
+    updatedAt: nowIso,
+  });
+
+  batch.set(doc(db, 'transactions', txId), {
+    transactionId: txId,
+    userId: inv.userId,
+    type: 'maturity_payout',
+    amount: totalPayout,
+    currency: 'USD',
+    status: 'completed',
+    reference: settlementRef,
+    description: `Full Maturity Settlement: ${inv.planName} (${cyclesTotal} Cycles x ${effectiveRate}% + Principal)`,
+    createdAt: nowIso,
+    completedAt: nowIso,
+  } as Transaction);
+
+  batch.set(doc(db, 'ledgerEntries', ledDr), {
+    entryId: ledDr,
+    accountId: 'INDEXA_TRADING_RESERVE',
+    transactionId: txId,
+    entryType: 'debit',
+    debit: totalPayout,
+    credit: 0,
+    currency: 'USD',
+    createdAt: nowIso,
+    memo: `Admin full maturity settlement (${settlementRef})`,
+  } as LedgerEntry);
+
+  batch.set(doc(db, 'ledgerEntries', ledCr), {
+    entryId: ledCr,
+    accountId: inv.userId,
+    transactionId: txId,
+    entryType: 'credit',
+    debit: 0,
+    credit: totalPayout,
+    currency: 'USD',
+    createdAt: nowIso,
+    memo: `Full maturity return credited (${settlementRef})`,
+  } as LedgerEntry);
+
+  batch.set(doc(db, 'notifications', `NOTIF-SETTLE-${Date.now()}`), {
+    id: `NOTIF-SETTLE-${Date.now()}`,
+    userId: inv.userId,
+    title: 'Full Investment Cycle Matured',
+    message: `${inv.planName} completed all cycles. $${totalPayout.toLocaleString()} has been credited to your available balance.`,
+    type: 'maturity',
+    read: false,
+    createdAt: nowIso,
+  } as NotificationItem);
+
+  batch.set(doc(db, 'auditLogs', `LOG-SETTLE-${Date.now()}`), {
+    logId: `LOG-SETTLE-${Date.now()}`,
+    actorId: adminId,
+    action: 'FORCE_MATURE_INVESTMENT',
+    targetId: inv.investmentId,
+    timestamp: nowIso,
+    metadata: JSON.stringify({ totalPayout, remainingPayouts }),
+  } as AuditLog);
+
+  await batch.commit();
 }
 
 /**
@@ -1885,13 +2466,19 @@ export async function syncUserReferralAttribution(params: {
 
   const cleanPending = normalizeReferralCode(pendingReferralCode);
 
-  // Bind referral only if not already attributed and a valid non-self referral code was used
+  // Bind referral only if not already attributed and valid non-self, non-circular referral code was used
   if (!referredByUid && cleanPending && cleanPending !== myCode) {
     try {
       const codeSnap = await getDoc(doc(db, 'referralCodes', cleanPending));
       if (codeSnap.exists()) {
         const codeData = codeSnap.data() as ReferralCodeRecord;
-        if (codeData.ownerUid && codeData.ownerUid !== userId) {
+        const isCircular =
+          !codeData.ownerUid ||
+          codeData.ownerUid === userId ||
+          codeData.uplineUid === userId ||
+          codeData.uplineTier2Uid === userId;
+
+        if (!isCircular) {
           referredByCode = codeData.code;
           referredByUid = codeData.ownerUid;
           if (codeData.uplineUid && codeData.uplineUid !== userId) {
@@ -2005,6 +2592,63 @@ export async function syncUserReferralAttribution(params: {
     referredTier2Uid,
     referredTier3Uid,
   };
+}
+
+/**
+ * One-time manual partner referral code binding for users who registered without a link
+ */
+export async function bindManualReferralCode(params: {
+  userId: string;
+  code: string;
+}): Promise<string> {
+  const { userId, code } = params;
+  const cleanCode = normalizeReferralCode(code);
+  if (!cleanCode) {
+    throw new Error('Enter a valid referral partner code.');
+  }
+
+  const userRef = doc(db, 'users', userId);
+  const userSnap = await getDoc(userRef);
+  if (!userSnap.exists()) {
+    throw new Error('User profile not found.');
+  }
+  const profile = userSnap.data() as UserProfile;
+  if (profile.referredByUid) {
+    throw new Error('Your account is already bound to a referral partner.');
+  }
+
+  const myCode = getUserReferralCode(userId, profile.referralCode);
+  if (cleanCode === myCode) {
+    throw new Error('You cannot bind your own referral code.');
+  }
+
+  const codeSnap = await getDoc(doc(db, 'referralCodes', cleanCode));
+  if (!codeSnap.exists()) {
+    throw new Error(`Partner code "${cleanCode}" was not found.`);
+  }
+  const codeData = codeSnap.data() as ReferralCodeRecord;
+  if (
+    !codeData.ownerUid ||
+    codeData.ownerUid === userId ||
+    codeData.uplineUid === userId ||
+    codeData.uplineTier2Uid === userId
+  ) {
+    throw new Error('Invalid or circular referral chain detected.');
+  }
+
+  const res = await syncUserReferralAttribution({
+    userId,
+    fullName: profile.fullName,
+    email: profile.email,
+    existingProfile: profile,
+    pendingReferralCode: cleanCode,
+  });
+
+  if (!res.referredByUid) {
+    throw new Error('Unable to verify partner code.');
+  }
+
+  return res.referredByCode || cleanCode;
 }
 
 /**
