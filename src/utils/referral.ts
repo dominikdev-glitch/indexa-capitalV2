@@ -29,18 +29,70 @@ export function buildReferralLink(code: string): string {
   return origin ? `${origin}/?ref=${cleanCode}` : `/?ref=${cleanCode}`;
 }
 
+const REFERRAL_QUERY_KEYS = new Set([
+  'ref',
+  'referral',
+  'referralcode',
+  'referral_code',
+  'invite',
+  'partner',
+  'code',
+  'r',
+]);
+
+const RESERVED_PATH_CODES = new Set([
+  'auth',
+  'admin',
+  'login',
+  'register',
+  'dashboard',
+  'plans',
+  'deposit',
+  'withdraw',
+  'about',
+  'roadmap',
+  'privacy',
+  'terms',
+]);
+
+function findCodeInSearchString(search: string): string {
+  if (!search) return '';
+  const clean = search.startsWith('?') ? search.slice(1) : search;
+  const params = new URLSearchParams(clean);
+  for (const [key, value] of params.entries()) {
+    if (REFERRAL_QUERY_KEYS.has(key.toLowerCase()) && value) {
+      const normalized = normalizeReferralCode(value);
+      if (normalized) return normalized;
+    }
+  }
+  return '';
+}
+
 export function extractReferralCodeFromUrl(): string {
   if (typeof window === 'undefined') return '';
   try {
-    const params = new URLSearchParams(window.location.search);
-    const queryRef = params.get('ref') || params.get('invite') || params.get('partner');
-    if (queryRef) {
-      return normalizeReferralCode(queryRef);
+    const searchCode = findCodeInSearchString(window.location.search);
+    if (searchCode) return searchCode;
+
+    if (window.location.hash) {
+      const hash = window.location.hash;
+      const queryIdx = hash.indexOf('?');
+      if (queryIdx !== -1) {
+        const hashQueryCode = findCodeInSearchString(hash.slice(queryIdx + 1));
+        if (hashQueryCode) return hashQueryCode;
+      }
+      const bareHashCode = findCodeInSearchString(hash.replace(/^#\/?/, ''));
+      if (bareHashCode) return bareHashCode;
     }
 
-    const pathMatch = window.location.pathname.match(/^\/ref\/([a-zA-Z0-9_-]+)/i);
+    const pathMatch = window.location.pathname.match(
+      /(?:^|\/)(?:ref|r|invite|partner|register)\/([a-zA-Z0-9_-]+)/i
+    );
     if (pathMatch && pathMatch[1]) {
-      return normalizeReferralCode(pathMatch[1]);
+      const candidate = normalizeReferralCode(pathMatch[1]);
+      if (candidate && !RESERVED_PATH_CODES.has(candidate.toLowerCase())) {
+        return candidate;
+      }
     }
   } catch {
     // Ignore malformed URLs
@@ -56,6 +108,11 @@ export function savePendingReferralCode(code: string): string {
     } catch {
       // Ignore storage errors
     }
+    try {
+      sessionStorage.setItem(PENDING_REFERRAL_CODE_KEY, normalized);
+    } catch {
+      // Ignore storage errors
+    }
   }
   return normalized;
 }
@@ -63,16 +120,35 @@ export function savePendingReferralCode(code: string): string {
 export function getPendingReferralCode(): string {
   if (typeof window === 'undefined') return '';
   try {
-    return normalizeReferralCode(localStorage.getItem(PENDING_REFERRAL_CODE_KEY));
+    const localCode = normalizeReferralCode(localStorage.getItem(PENDING_REFERRAL_CODE_KEY));
+    if (localCode) return localCode;
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    return normalizeReferralCode(sessionStorage.getItem(PENDING_REFERRAL_CODE_KEY));
   } catch {
     return '';
   }
+}
+
+export function resolveActiveReferralCode(): string {
+  const fromUrl = extractReferralCodeFromUrl();
+  if (fromUrl) {
+    return savePendingReferralCode(fromUrl);
+  }
+  return getPendingReferralCode();
 }
 
 export function clearPendingReferralCode(): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.removeItem(PENDING_REFERRAL_CODE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    sessionStorage.removeItem(PENDING_REFERRAL_CODE_KEY);
   } catch {
     // Ignore storage errors
   }

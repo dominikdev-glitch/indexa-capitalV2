@@ -45,6 +45,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const [loadPercent, setLoadPercent] = useState(0);
   const [sequenceReady, setSequenceReady] = useState(false);
   const [fallbackMode, setFallbackMode] = useState(false);
+  const [loaderDismissed, setLoaderDismissed] = useState(false);
   const [navScrolled, setNavScrolled] = useState(false);
 
   // Beat index for non-obstructive corner captions:
@@ -66,7 +67,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const decodingSetRef = useRef<Set<number>>(new Set());
   const posterBitmapRef = useRef<ImageBitmap | null>(null);
 
-  // Detect mobile & reduced motion + trigger smooth entrance
+  const isContentReady = sequenceReady || fallbackMode;
+
+  // Detect mobile & reduced motion
   useEffect(() => {
     const checkMobile = () => {
       setIsMobile(window.innerWidth < 768);
@@ -79,16 +82,37 @@ export const LandingView: React.FC<LandingViewProps> = ({
     window.addEventListener('resize', checkMobile, { passive: true });
     motionQuery.addEventListener('change', checkMotion);
 
-    const r1 = requestAnimationFrame(() => {
-      requestAnimationFrame(() => setEntered(true));
-    });
-
     return () => {
-      cancelAnimationFrame(r1);
       window.removeEventListener('resize', checkMobile);
       motionQuery.removeEventListener('change', checkMotion);
     };
   }, []);
+
+  // Blank screen with loading animation while frames sync, then smoothly reveal landing page
+  useEffect(() => {
+    if (!isContentReady) {
+      setLoaderDismissed(false);
+      setEntered(false);
+      const prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prevOverflow || '';
+      };
+    }
+
+    document.body.style.overflow = '';
+    const r1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => setEntered(true));
+    });
+    const timer = window.setTimeout(() => {
+      setLoaderDismissed(true);
+    }, 500);
+
+    return () => {
+      cancelAnimationFrame(r1);
+      window.clearTimeout(timer);
+    };
+  }, [isContentReady]);
 
   const bundleUrl = isMobile
     ? '/videos/mobile-frames.bin?v=2'
@@ -248,23 +272,28 @@ export const LandingView: React.FC<LandingViewProps> = ({
         const totalBytes = Number(res.headers.get('content-length') || 0);
         let buffer: ArrayBuffer;
 
-        if (res.body && totalBytes > 0) {
+        if (res.body) {
           const reader = res.body.getReader();
-          const combined = new Uint8Array(totalBytes);
+          const chunks: Uint8Array[] = [];
           let received = 0;
 
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            if (value) {
-              if (received + value.byteLength <= combined.length) {
-                combined.set(value, received);
-              }
+            if (value && value.byteLength > 0) {
+              chunks.push(value);
               received += value.byteLength;
-              if (active) {
+              if (active && totalBytes > 0) {
                 setLoadPercent(Math.min(99, Math.round((received / totalBytes) * 100)));
               }
             }
+          }
+
+          const combined = new Uint8Array(received);
+          let writeOffset = 0;
+          for (const chunk of chunks) {
+            combined.set(chunk, writeOffset);
+            writeOffset += chunk.byteLength;
           }
           buffer = combined.buffer;
         } else {
@@ -295,7 +324,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           offset += len;
         }
 
-        // Pre-decode initial frame & neighborhood so first scroll is instantaneous
+        // Pre-decode initial frame & neighborhood so first reveal and scroll are instantaneous
         const firstBmp = await createImageBitmap(blobs[0]);
         if (!active) {
           firstBmp.close();
@@ -311,6 +340,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
         bitmapCacheRef.current.set(0, firstBmp);
 
         const initialFrameIdx = Math.round(currentProgressRef.current * (frameCount - 1));
+        if (initialFrameIdx === 0) {
+          drawBitmapCover(firstBmp);
+          lastDrawnFrameRef.current = 0;
+        }
         setLoadPercent(100);
         setSequenceReady(true);
         prefetchWindow(initialFrameIdx);
@@ -452,6 +485,51 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
   return (
     <div className="w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white overflow-x-clip">
+      {/* FULLSCREEN LOADING OVERLAY UNTIL FRAMES SYNC */}
+      {!loaderDismissed && (
+        <div
+          aria-busy={!isContentReady}
+          aria-label="Loading Indexa Capital"
+          className={`fixed inset-0 z-[90] bg-[#000000] flex flex-col items-center justify-center px-6 pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] transition-opacity duration-500 ease-out select-none ${
+            isContentReady ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
+          <div className="w-full max-w-xs flex flex-col items-center text-center">
+            <div className="relative w-16 h-16 flex items-center justify-center mb-6">
+              <div className="absolute inset-0 rounded-full border-2 border-[#1A1A1F]" />
+              <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-white border-r-white/40 animate-spin" />
+              <img
+                src="/logo.jpeg"
+                alt="Indexa Capital"
+                className="w-9 h-9 rounded-xl object-cover border border-[#242429]"
+              />
+            </div>
+
+            <p className="text-sm font-semibold tracking-tight text-white">
+              Indexa Capital
+            </p>
+            <p className="text-xs text-[#8E8E93] mt-1 tabular-nums">
+              {loadPercent >= 100
+                ? 'Ready'
+                : loadPercent > 0
+                ? `Loading · ${loadPercent}%`
+                : 'Loading...'}
+            </p>
+
+            <div className="w-48 h-1 bg-[#18181D] rounded-full overflow-hidden mt-4">
+              {loadPercent > 0 ? (
+                <div
+                  className="h-full w-full bg-white origin-left transition-transform duration-150 ease-out"
+                  style={{ transform: `scaleX(${loadPercent / 100})` }}
+                />
+              ) : (
+                <div className="h-full w-1/3 bg-white/80 rounded-full animate-pulse mx-auto" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* FIXED MINIMALIST NAVIGATION BAR */}
       <header
         className={`fixed top-0 left-0 right-0 z-50 pt-[env(safe-area-inset-top,0px)] transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
@@ -821,9 +899,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
             <div className="max-w-md mx-auto">
               <div className="flex items-center justify-between text-[9px] text-[#71717A] mb-1 font-mono tracking-wider">
                 <span>
-                  {sequenceReady
-                    ? 'SCROLL TO EXPLORE FRAME SEQUENCE'
-                    : `SYNCING FRAMES · ${loadPercent}%`}
+                  {sequenceReady || fallbackMode
+                    ? 'SCROLL TO EXPLORE'
+                    : `LOADING · ${loadPercent}%`}
                 </span>
                 <span ref={progressTextRef}>0%</span>
               </div>

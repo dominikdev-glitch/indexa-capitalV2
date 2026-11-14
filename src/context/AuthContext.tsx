@@ -204,8 +204,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 referredTier2Uid: attribution.referredTier2Uid,
                 referredTier3Uid: attribution.referredTier3Uid,
               };
+              clearPendingReferralCode();
+            } else if (!extractReferralCodeFromUrl()) {
+              clearPendingReferralCode();
             }
-            clearPendingReferralCode();
           }
 
           if (pendingName) {

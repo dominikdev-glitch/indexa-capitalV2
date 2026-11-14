@@ -25,7 +25,11 @@ import { CelebrationToast } from './components/CelebrationToast.tsx';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { PinLockOverlay } from './components/PinLockOverlay.tsx';
 import { Investment } from './types/index.ts';
-import { extractReferralCodeFromUrl, savePendingReferralCode } from './utils/referral.ts';
+import {
+  extractReferralCodeFromUrl,
+  resolveActiveReferralCode,
+  savePendingReferralCode,
+} from './utils/referral.ts';
 import {
   resolveEffectivePinConfig,
   shouldLockForInactivity,
@@ -35,7 +39,7 @@ import {
 
 function AppContent() {
   const { loading, firebaseUser, userProfile, logout } = useAuth();
-  const [initialUrlRef] = useState<string>(() => {
+  const [initialUrlRef, setInitialUrlRef] = useState<string>(() => {
     const urlCode = extractReferralCodeFromUrl();
     if (urlCode) {
       savePendingReferralCode(urlCode);
@@ -162,6 +166,27 @@ function AppContent() {
   }, [firebaseUser?.uid, effectivePinConfig, isPinLocked]);
 
   useEffect(() => {
+    const handleUrlReferralSync = () => {
+      const urlCode = extractReferralCodeFromUrl();
+      if (urlCode) {
+        savePendingReferralCode(urlCode);
+        setInitialUrlRef(urlCode);
+        if (!firebaseUser) {
+          setAuthMode('register');
+          setActiveTab('auth');
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handleUrlReferralSync);
+    window.addEventListener('hashchange', handleUrlReferralSync);
+    return () => {
+      window.removeEventListener('popstate', handleUrlReferralSync);
+      window.removeEventListener('hashchange', handleUrlReferralSync);
+    };
+  }, [firebaseUser]);
+
+  useEffect(() => {
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
     }
@@ -174,12 +199,15 @@ function AppContent() {
       setActiveTab(redirectTab);
       return;
     }
-    setAuthMode(mode);
+    const effectiveMode =
+      mode === 'login' && extractReferralCodeFromUrl() ? 'register' : mode;
+    setAuthMode(effectiveMode);
     setActiveTab('auth');
   };
 
   const handleEnterApp = () => {
-    handleOpenAuth('login', 'dashboard');
+    const hasInvite = Boolean(resolveActiveReferralCode());
+    handleOpenAuth(hasInvite ? 'register' : 'login', 'dashboard');
   };
 
   const handleOpenInvest = (planId?: string) => {
@@ -271,6 +299,7 @@ function AppContent() {
       <>
         <AuthPage
           initialMode={authMode}
+          initialReferralCode={initialUrlRef || resolveActiveReferralCode()}
           onSuccess={() => setActiveTab(postAuthTab || 'dashboard')}
           onNavigatePage={(tab) => {
             if (tab === 'auth') {

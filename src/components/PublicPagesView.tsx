@@ -57,7 +57,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
   const calcOutput = calculateInvestmentReturn(calcAmount, selectedPlanForCalc);
 
   const navItems: { id: string; label: string }[] = [
-    { id: 'landing', label: 'Animation' },
+    { id: 'landing', label: 'Home' },
     { id: 'roadmap', label: 'Execution Roadmap' },
     { id: 'about', label: 'About' },
     { id: 'referral-partner', label: 'Referral Partner' },
@@ -740,7 +740,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
           <span>© 2026 Indexa Capital (indexacapitaltrades.com)</span>
           <div className="flex flex-wrap items-center justify-center gap-4">
             <button onClick={() => handleNavClick('landing')} className="hover:text-white transition cursor-pointer">
-              Animation
+              Home
             </button>
             <button onClick={() => handleNavClick('roadmap')} className="hover:text-white transition cursor-pointer">
               Execution Roadmap

@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
+import {
+  normalizeReferralCode,
+  resolveActiveReferralCode,
+} from '../utils/referral.ts';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -23,10 +27,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialMode = 'login',
 }) => {
   const { signInWithEmail, signUpWithEmail } = useAuth();
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register'>(() =>
+    resolveActiveReferralCode() ? 'register' : initialMode
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [referralCode, setReferralCode] = useState<string>(() => resolveActiveReferralCode());
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -44,6 +51,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           fullName: fullName.trim() || email.split('@')[0],
           email,
           password,
+          referralCode: normalizeReferralCode(referralCode) || undefined,
         });
       }
       triggerHurrayEffect({
@@ -150,6 +158,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
             />
           </div>
+
+          {mode === 'register' && (
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] text-[#A1A1AA] font-medium">
+                  Referral Code (Optional)
+                </label>
+                {referralCode && (
+                  <span className="text-[10px] font-medium text-[#4ADE80]">
+                    Code Applied
+                  </span>
+                )}
+              </div>
+              <input
+                type="text"
+                maxLength={32}
+                value={referralCode}
+                onChange={(e) => setReferralCode(normalizeReferralCode(e.target.value))}
+                placeholder="Enter referral code if invited"
+                className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono uppercase text-white placeholder-[#52525B] focus:outline-none transition"
+              />
+            </div>
+          )}
 
           <button
             type="submit"

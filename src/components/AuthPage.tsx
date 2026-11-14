@@ -14,20 +14,23 @@ import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
   extractReferralCodeFromUrl,
-  getPendingReferralCode,
   normalizeReferralCode,
+  resolveActiveReferralCode,
+  savePendingReferralCode,
 } from '../utils/referral.ts';
 
 export type AuthMode = 'login' | 'register' | 'reset';
 
 interface AuthPageProps {
   initialMode?: AuthMode;
+  initialReferralCode?: string;
   onSuccess: () => void;
   onNavigatePage: (tab: string) => void;
 }
 
 export const AuthPage: React.FC<AuthPageProps> = ({
   initialMode = 'login',
+  initialReferralCode = '',
   onSuccess,
   onNavigatePage,
 }) => {
@@ -38,13 +41,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     sendPasswordReset,
   } = useAuth();
 
-  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [mode, setMode] = useState<AuthMode>(() =>
+    extractReferralCodeFromUrl() ? 'register' : initialMode
+  );
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [referralCode, setReferralCode] = useState<string>(
-    () => getPendingReferralCode() || extractReferralCodeFromUrl()
+    () => normalizeReferralCode(initialReferralCode) || resolveActiveReferralCode()
   );
   const [showPassword, setShowPassword] = useState(false);
 
@@ -53,10 +58,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setMode(initialMode);
+    const urlCode = extractReferralCodeFromUrl();
+    const resolved = urlCode || normalizeReferralCode(initialReferralCode) || resolveActiveReferralCode();
+    if (resolved) {
+      savePendingReferralCode(resolved);
+      setReferralCode(resolved);
+    }
+    setMode(urlCode ? 'register' : initialMode);
     setErrorMessage(null);
     setStatusMessage(null);
-  }, [initialMode]);
+  }, [initialMode, initialReferralCode]);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const urlCode = extractReferralCodeFromUrl();
+      if (urlCode) {
+        savePendingReferralCode(urlCode);
+        setReferralCode(urlCode);
+        setMode('register');
+      } else {
+        const active = resolveActiveReferralCode();
+        if (active) {
+          setReferralCode((prev) => prev || active);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', syncFromUrl);
+    window.addEventListener('hashchange', syncFromUrl);
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl);
+      window.removeEventListener('hashchange', syncFromUrl);
+    };
+  }, []);
 
   useEffect(() => {
     if (firebaseUser) {
@@ -68,6 +102,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setMode(nextMode);
     setErrorMessage(null);
     setStatusMessage(null);
+    if (nextMode === 'register') {
+      const active = resolveActiveReferralCode();
+      if (active) {
+        setReferralCode((prev) => prev || active);
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -316,6 +356,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     >
                       Create Account
                     </button>
+                  </div>
+                )}
+                {mode === 'register' && referralCode && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[#18261E] border border-[#234A31] flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#86EFAC] font-medium">
+                      Referral code applied
+                    </span>
+                    <span className="font-mono font-bold text-[#4ADE80] tracking-wide">
+                      {referralCode}
+                    </span>
                   </div>
                 )}
               </div>
