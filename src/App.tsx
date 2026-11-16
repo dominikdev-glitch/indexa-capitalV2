@@ -318,7 +318,6 @@ function AppContent() {
     return (
       <>
         <AdminView onNavigate={setActiveTab} />
-        <CelebrationToast />
         <OfflineIndicator />
         {isPinLocked && effectivePinConfig?.enabled && (
           <PinLockOverlay
@@ -463,9 +462,6 @@ function AppContent() {
         onClose={() => setNotificationsOpen(false)}
       />
 
-      {/* Global Hurray Celebration Banner */}
-      <CelebrationToast />
-
       {/* Offline Status Pill */}
       <OfflineIndicator />
 
@@ -496,6 +492,7 @@ export default function App() {
   return (
     <AuthProvider>
       <AppContent />
+      <CelebrationToast />
     </AuthProvider>
   );
 }
