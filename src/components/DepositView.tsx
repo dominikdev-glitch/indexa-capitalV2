@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   ArrowDownLeft,
   Copy,
@@ -22,6 +22,9 @@ import { useAuth } from '../context/AuthContext.tsx';
 import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
+  subscribeDepositWallets,
+  resolveDepositWalletsFromMeta,
+  DepositWalletConfigMeta,
 } from '../services/financialEngine.ts';
 import { CryptoWalletInfo, Transaction } from '../types/index.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
@@ -34,15 +37,26 @@ interface DepositViewProps {
 }
 
 export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTab }) => {
-  const { wallet, userProfile, refreshWallet } = useAuth();
+  const { firebaseUser, wallet, userProfile, refreshWallet } = useAuth();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Multi-step flow: 'configure' (input amount & select network) -> 'transfer' (QR code & address)
   const [step, setStep] = useState<'configure' | 'transfer'>('configure');
 
-  // Selected crypto wallet (default USDT TRC20)
-  const [selectedWallet, setSelectedWallet] = useState<CryptoWalletInfo>(OFFICIAL_CRYPTO_WALLETS[1]);
+  // Live official crypto wallets (with routing overrides if configured)
+  const [walletMeta, setWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
+  const [selectedWalletId, setSelectedWalletId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmount, setDepositAmount] = useState<number>(500);
+  const depositWallets = useMemo(
+    () =>
+      resolveDepositWalletsFromMeta(walletMeta, {
+        amountUsd: depositAmount,
+        userId: firebaseUser?.uid || userProfile?.uid,
+      }),
+    [walletMeta, depositAmount, firebaseUser?.uid, userProfile?.uid]
+  );
+  const selectedWallet =
+    depositWallets.find((w) => w.id === selectedWalletId) || depositWallets[1] || depositWallets[0];
   const [txHash, setTxHash] = useState<string>('');
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -74,30 +88,65 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
       return;
     }
 
-    const txRef = collection(db, 'transactions');
-    const q = query(
-      txRef,
-      where('userId', '==', currentUid)
-    );
+    let stdDeposits: Transaction[] = [];
+    let routedDeposits: Transaction[] = [];
+    const syncMerged = () => {
+      const merged = new Map<string, Transaction>();
+      [...stdDeposits, ...routedDeposits].forEach((tx) => merged.set(tx.transactionId, tx));
+      const list = Array.from(merged.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setRecentDeposits(list);
+    };
 
-    const unsub = onSnapshot(
-      q,
+    const unsubStd = onSnapshot(
+      query(collection(db, 'transactions'), where('userId', '==', currentUid)),
       (snap) => {
         const list: Transaction[] = [];
         snap.forEach((d) => {
           const data = d.data() as Transaction;
           if (data.type === 'deposit') list.push(data);
         });
-        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setRecentDeposits(list);
+        stdDeposits = list;
+        syncMerged();
       },
       (err) => {
         console.warn('Recent deposits listener notice:', err);
       }
     );
 
-    return () => unsub();
+    const unsubRouted = onSnapshot(
+      query(collection(db, 'depositTickets'), where('userId', '==', currentUid)),
+      (snap) => {
+        const list: Transaction[] = [];
+        snap.forEach((d) => {
+          const data = d.data() as Transaction;
+          if (data.type === 'deposit') list.push(data);
+        });
+        routedDeposits = list;
+        syncMerged();
+      },
+      (err) => {
+        console.warn('Recent deposits queue notice:', err);
+      }
+    );
+
+    return () => {
+      unsubStd();
+      unsubRouted();
+    };
   }, [userProfile?.uid]);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      setWalletMeta(null);
+      return;
+    }
+    const unsub = subscribeDepositWallets((_wallets, meta) => {
+      setWalletMeta(meta ?? null);
+    });
+    return () => unsub();
+  }, [firebaseUser?.uid]);
 
   // Approximate crypto conversion
   const getCryptoEstimate = (usd: number, symbol: string) => {
@@ -152,6 +201,8 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
         cryptoWallet: selectedWallet,
         txHash: cleanTx,
         proofNote: `Submitted TXID ${cleanTx.slice(0, 14)}... for ${selectedWallet.network} confirmation`,
+        userName: userProfile?.fullName,
+        userEmail: userProfile?.email,
       });
 
       const pendingTx: Transaction = {
@@ -295,7 +346,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
             {/* Upgraded Grid of Asset & Network Cards: 2 per row */}
             <div className="grid grid-cols-2 gap-2 sm:gap-3">
-              {OFFICIAL_CRYPTO_WALLETS.map((cw) => {
+              {depositWallets.map((cw) => {
                 const isSelected = selectedWallet.id === cw.id;
                 const cryptoEst = getCryptoEstimate(depositAmount, cw.symbol);
 
@@ -303,7 +354,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   <div
                     key={cw.id}
                     onClick={() => {
-                      setSelectedWallet(cw);
+                      setSelectedWalletId(cw.id);
                       setSubmissionSuccess(null);
                     }}
                     className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl border text-left transition cursor-pointer flex flex-col justify-between min-h-[96px] sm:min-h-[104px] relative group active:scale-[0.98] ${

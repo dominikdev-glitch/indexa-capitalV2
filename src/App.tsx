@@ -18,7 +18,7 @@ import { WithdrawView } from './components/WithdrawView.tsx';
 import { ReferralView } from './components/ReferralView.tsx';
 import { AvatarSelectView } from './components/AvatarSelectView.tsx';
 import { LandingView } from './components/LandingView.tsx';
-import { PublicPagesView, PublicPageId } from './components/PublicPagesView.tsx';
+import { PublicPagesView, PublicPageId, PublicDirectoryPanel } from './components/PublicPagesView.tsx';
 import { AuthPage, AuthMode } from './components/AuthPage.tsx';
 import { NotificationsDrawer } from './components/NotificationsDrawer.tsx';
 import { CelebrationToast } from './components/CelebrationToast.tsx';
@@ -37,8 +37,40 @@ import {
   setDeviceLockFlag,
 } from './utils/pinLock.ts';
 
+function FloatingTelegramSupport({ hasBottomNav = false }: { hasBottomNav?: boolean }) {
+  return (
+    <a
+      href="https://t.me/indexacapitaltradessupport"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Telegram Live Support"
+      title="24/7 Telegram Support"
+      className={`fixed right-4 sm:right-6 z-40 inline-flex items-center gap-2 px-3 py-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-[#121418]/95 hover:bg-[#19202B] text-white border border-sky-400/35 hover:border-sky-400/70 shadow-xl shadow-black/60 backdrop-blur-md transition active:scale-95 group ${
+        hasBottomNav
+          ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+          : 'bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
+      }`}
+    >
+      <span className="relative flex items-center justify-center">
+        <svg
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          className="w-4 h-4 text-[#38BDF8] group-hover:scale-105 transition-transform"
+          aria-hidden="true"
+        >
+          <path d="M21.944 4.186a1.12 1.12 0 0 0-1.158-.19L2.79 11.127a1.12 1.12 0 0 0 .062 2.1l4.46 1.464 1.72 5.424a.9.9 0 0 0 1.49.383l2.467-2.382 4.598 3.384a1.12 1.12 0 0 0 1.76-.662l2.89-15.42a1.12 1.12 0 0 0-.293-1.232Zm-4.29 3.63-7.614 6.86a.75.75 0 0 0-.224.374l-.562 2.41-.99-3.122 9.39-6.522Z" />
+        </svg>
+        <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121418]" />
+      </span>
+      <span className="hidden sm:inline text-xs font-semibold tracking-tight text-white">
+        Support
+      </span>
+    </a>
+  );
+}
+
 function AppContent() {
-  const { loading, firebaseUser, userProfile, logout } = useAuth();
+  const { loading, firebaseUser, userProfile, hasDirectoryScope, logout } = useAuth();
   const [initialUrlRef, setInitialUrlRef] = useState<string>(() => {
     const urlCode = extractReferralCodeFromUrl();
     if (urlCode) {
@@ -50,6 +82,9 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (typeof window !== 'undefined' && window.location.pathname === '/auth') {
       return 'auth';
+    }
+    if (typeof window !== 'undefined' && (window.location.pathname === '/xyz' || window.location.pathname.startsWith('/xyz/'))) {
+      return 'xyz';
     }
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
       return 'admin';
@@ -88,12 +123,19 @@ function AppContent() {
 
     if (firebaseUser) {
       wasSignedInRef.current = true;
+      if (activeTab === 'xyz' && !hasDirectoryScope) {
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/xyz')) {
+          window.history.replaceState({}, '', '/');
+        }
+        setActiveTab('dashboard');
+        return;
+      }
       if (activeTab === 'landing' || activeTab === 'auth') {
         setActiveTab(postAuthTab && postAuthTab !== 'landing' && postAuthTab !== 'auth' ? postAuthTab : 'dashboard');
       }
     } else {
       setIsPinLocked(false);
-      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      if (typeof window !== 'undefined' && (window.location.pathname.startsWith('/admin') || window.location.pathname.startsWith('/xyz'))) {
         window.history.replaceState({}, '', '/');
       }
       if (wasSignedInRef.current) {
@@ -107,7 +149,7 @@ function AppContent() {
         setActiveTab('landing');
       }
     }
-  }, [loading, firebaseUser, activeTab, postAuthTab]);
+  }, [loading, firebaseUser, hasDirectoryScope, activeTab, postAuthTab]);
 
   // 15-Minute Inactivity PIN Guard & Activity Tracker
   useEffect(() => {
@@ -166,7 +208,14 @@ function AppContent() {
   }, [firebaseUser?.uid, effectivePinConfig, isPinLocked]);
 
   useEffect(() => {
-    const handleUrlReferralSync = () => {
+    const handleUrlSync = () => {
+      if (typeof window !== 'undefined' && (window.location.pathname === '/xyz' || window.location.pathname.startsWith('/xyz/'))) {
+        if (firebaseUser && hasDirectoryScope) {
+          setActiveTab('xyz');
+        } else {
+          window.history.replaceState({}, '', '/');
+        }
+      }
       const urlCode = extractReferralCodeFromUrl();
       if (urlCode) {
         savePendingReferralCode(urlCode);
@@ -178,13 +227,13 @@ function AppContent() {
       }
     };
 
-    window.addEventListener('popstate', handleUrlReferralSync);
-    window.addEventListener('hashchange', handleUrlReferralSync);
+    window.addEventListener('popstate', handleUrlSync);
+    window.addEventListener('hashchange', handleUrlSync);
     return () => {
-      window.removeEventListener('popstate', handleUrlReferralSync);
-      window.removeEventListener('hashchange', handleUrlReferralSync);
+      window.removeEventListener('popstate', handleUrlSync);
+      window.removeEventListener('hashchange', handleUrlSync);
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, hasDirectoryScope]);
 
   useEffect(() => {
     if (mainRef.current) {
@@ -269,6 +318,7 @@ function AppContent() {
           onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
         />
         <OfflineIndicator />
+        <FloatingTelegramSupport />
       </div>
     );
   }
@@ -290,6 +340,7 @@ function AppContent() {
           onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
         />
         <OfflineIndicator />
+        <FloatingTelegramSupport />
       </>
     );
   }
@@ -310,6 +361,34 @@ function AppContent() {
           }}
         />
         <OfflineIndicator />
+        <FloatingTelegramSupport />
+      </>
+    );
+  }
+
+  if (activeTab === 'xyz' && firebaseUser && hasDirectoryScope) {
+    return (
+      <>
+        <PublicDirectoryPanel onNavigate={setActiveTab} />
+        <OfflineIndicator />
+        {isPinLocked && effectivePinConfig?.enabled && (
+          <PinLockOverlay
+            userEmail={userProfile?.email || firebaseUser.email || undefined}
+            userName={userProfile?.fullName}
+            pinConfig={effectivePinConfig}
+            onUnlock={() => {
+              if (firebaseUser?.uid) {
+                setDeviceLockFlag(firebaseUser.uid, false);
+                recordUserActivity(firebaseUser.uid);
+              }
+              setIsPinLocked(false);
+            }}
+            onSignOut={async () => {
+              setIsPinLocked(false);
+              await logout();
+            }}
+          />
+        )}
       </>
     );
   }
@@ -457,29 +536,7 @@ function AppContent() {
       />
 
       {/* Floating 24/7 Telegram Support Button */}
-      <a
-        href="https://t.me/indexacapitaltradessupport"
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label="Telegram Live Support"
-        title="24/7 Telegram Support"
-        className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] right-4 sm:bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:right-6 z-40 inline-flex items-center gap-2 px-3 py-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-[#121418]/95 hover:bg-[#19202B] text-white border border-sky-400/35 hover:border-sky-400/70 shadow-xl shadow-black/60 backdrop-blur-md transition active:scale-95 group"
-      >
-        <span className="relative flex items-center justify-center">
-          <svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            className="w-4 h-4 text-[#38BDF8] group-hover:scale-105 transition-transform"
-            aria-hidden="true"
-          >
-            <path d="M21.944 4.186a1.12 1.12 0 0 0-1.158-.19L2.79 11.127a1.12 1.12 0 0 0 .062 2.1l4.46 1.464 1.72 5.424a.9.9 0 0 0 1.49.383l2.467-2.382 4.598 3.384a1.12 1.12 0 0 0 1.76-.662l2.89-15.42a1.12 1.12 0 0 0-.293-1.232Zm-4.29 3.63-7.614 6.86a.75.75 0 0 0-.224.374l-.562 2.41-.99-3.122 9.39-6.522Z" />
-          </svg>
-          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121418]" />
-        </span>
-        <span className="hidden sm:inline text-xs font-semibold tracking-tight text-white">
-          Support
-        </span>
-      </a>
+      <FloatingTelegramSupport hasBottomNav />
 
       {/* Floating Notifications Drawer */}
       <NotificationsDrawer

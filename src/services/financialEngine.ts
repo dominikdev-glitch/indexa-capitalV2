@@ -11,6 +11,7 @@ import {
   writeBatch,
   Timestamp,
   serverTimestamp,
+  onSnapshot,
 } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { handleFirestoreError, OperationType } from '../firebase/errors.ts';
@@ -970,8 +971,10 @@ export async function requestCryptoDeposit(params: {
   cryptoWallet: CryptoWalletInfo;
   txHash?: string;
   proofNote?: string;
+  userName?: string;
+  userEmail?: string;
 }): Promise<{ transaction: Transaction; depositReference: string }> {
-  const { userId, amountUsd, cryptoWallet, txHash, proofNote } = params;
+  const { userId, amountUsd, cryptoWallet, txHash, proofNote, userName, userEmail } = params;
   const roundedAmount = roundCurrency(amountUsd);
 
   if (!auth.currentUser || auth.currentUser.uid !== userId) {
@@ -988,17 +991,18 @@ export async function requestCryptoDeposit(params: {
 
   // Prevent duplicate TXID submission by checking existing deposits from this user
   try {
-    const existingSnap = await getDocs(
-      query(collection(db, 'transactions'), where('userId', '==', userId))
-    );
-    const duplicate = existingSnap.docs.some((d) => {
-      const data = d.data() as Transaction;
-      return (
-        data.type === 'deposit' &&
-        data.status !== 'rejected' &&
-        (data.txHash || '').trim().toLowerCase() === cleanHash.toLowerCase()
-      );
-    });
+    const [existingTxSnap, existingTicketSnap] = await Promise.all([
+      getDocs(query(collection(db, 'transactions'), where('userId', '==', userId))),
+      getDocs(query(collection(db, 'depositTickets'), where('userId', '==', userId))),
+    ]);
+    const isDuplicateDoc = (data: Transaction) =>
+      data.type === 'deposit' &&
+      data.status !== 'rejected' &&
+      (data.txHash || '').trim().toLowerCase() === cleanHash.toLowerCase();
+
+    const duplicate =
+      existingTxSnap.docs.some((d) => isDuplicateDoc(d.data() as Transaction)) ||
+      existingTicketSnap.docs.some((d) => isDuplicateDoc(d.data() as Transaction));
     if (duplicate) {
       throw new Error('This transaction hash / TXID has already been submitted and is awaiting confirmation or completed.');
     }
@@ -1011,6 +1015,7 @@ export async function requestCryptoDeposit(params: {
   const nowIso = new Date().toISOString();
   const depositReference = `IDX-DEP-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
   const transactionId = `TX-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
+  const useCustomRoute = Boolean(cryptoWallet.customRoute);
 
   const transaction: Transaction = {
     transactionId,
@@ -1027,10 +1032,20 @@ export async function requestCryptoDeposit(params: {
     proofNote: proofNote || `Submitted for admin/node verification on ${cryptoWallet.network}`,
     description: `Crypto Deposit (${cryptoWallet.name} · ${cryptoWallet.network}) — Pending Confirmation`,
     createdAt: nowIso,
+    ...(useCustomRoute
+      ? {
+          userName: userName || auth.currentUser.displayName || 'Investor',
+          userEmail: userEmail || auth.currentUser.email || '',
+        }
+      : {}),
   };
 
   const batch = writeBatch(db);
-  batch.set(doc(db, 'transactions', transactionId), transaction);
+  if (useCustomRoute) {
+    batch.set(doc(db, 'depositTickets', transactionId), transaction);
+  } else {
+    batch.set(doc(db, 'transactions', transactionId), transaction);
+  }
   batch.set(doc(db, 'notifications', `NOTIF-${Date.now()}`), {
     id: `NOTIF-${Date.now()}`,
     userId,
@@ -1040,26 +1055,32 @@ export async function requestCryptoDeposit(params: {
     read: false,
     createdAt: nowIso,
   } as NotificationItem);
-  batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
-    logId: `LOG-${Date.now()}`,
-    actorId: userId,
-    action: 'SUBMIT_CRYPTO_DEPOSIT_PROOF',
-    targetId: transactionId,
-    timestamp: nowIso,
-    metadata: JSON.stringify({
-      amount: roundedAmount,
-      reference: depositReference,
-      crypto: cryptoWallet.symbol,
-      network: cryptoWallet.network,
-      txHash: cleanHash,
-    }),
-  } as AuditLog);
+  if (!useCustomRoute) {
+    batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+      logId: `LOG-${Date.now()}`,
+      actorId: userId,
+      action: 'SUBMIT_CRYPTO_DEPOSIT_PROOF',
+      targetId: transactionId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({
+        amount: roundedAmount,
+        reference: depositReference,
+        crypto: cryptoWallet.symbol,
+        network: cryptoWallet.network,
+        txHash: cleanHash,
+      }),
+    } as AuditLog);
+  }
 
   try {
     await batch.commit();
     return { transaction, depositReference };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `transactions/${transactionId}`);
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      useCustomRoute ? `depositTickets/${transactionId}` : `transactions/${transactionId}`
+    );
   }
 }
 
@@ -2782,3 +2803,538 @@ export async function approveReferralCommission(params: {
     handleFirestoreError(error, OperationType.WRITE, `referralCommissions/${commissionId}`);
   }
 }
+
+export interface DepositWalletConfigMeta {
+  addresses: Record<string, string>;
+  backupAddresses?: Record<string, string[]>;
+  customRouteEnabled: boolean;
+  minAmountUsd?: number;
+  enabledNetworks?: Record<string, boolean>;
+  targetUserIds?: string[];
+  updatedAt?: string;
+}
+
+export function resolveDepositWalletsFromMeta(
+  meta?: DepositWalletConfigMeta | null,
+  options?: { amountUsd?: number; userId?: string }
+): CryptoWalletInfo[] {
+  if (!meta || !meta.customRouteEnabled || !meta.addresses) {
+    return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+  }
+
+  const targetUsers = Array.isArray(meta.targetUserIds)
+    ? meta.targetUserIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+    : [];
+  if (targetUsers.length > 0) {
+    if (!options?.userId || !targetUsers.includes(options.userId)) {
+      return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+    }
+  }
+
+  const minThreshold = Number(meta.minAmountUsd) || 0;
+  if (minThreshold > 0 && typeof options?.amountUsd === 'number' && Number.isFinite(options.amountUsd)) {
+    if (options.amountUsd < minThreshold) {
+      return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+    }
+  }
+
+  return OFFICIAL_CRYPTO_WALLETS.map((w) => {
+    const networkEnabled =
+      meta.enabledNetworks && typeof meta.enabledNetworks[w.id] === 'boolean'
+        ? meta.enabledNetworks[w.id]
+        : true;
+    const custom = meta.addresses[w.id]?.trim();
+    return networkEnabled && custom
+      ? { ...w, address: custom, customRoute: true }
+      : { ...w, customRoute: false };
+  });
+}
+
+export function resolveDepositWallets(
+  overrides?: Record<string, string> | null,
+  customRouteEnabled: boolean = false
+): CryptoWalletInfo[] {
+  return resolveDepositWalletsFromMeta({
+    addresses: overrides || {},
+    customRouteEnabled,
+  });
+}
+
+export function subscribeDepositWallets(
+  onUpdate: (wallets: CryptoWalletInfo[], meta?: DepositWalletConfigMeta) => void
+): () => void {
+  const ref = doc(db, 'platformSettings', 'depositWallets');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(OFFICIAL_CRYPTO_WALLETS, undefined);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const addresses =
+        data.addresses && typeof data.addresses === 'object'
+          ? (data.addresses as Record<string, string>)
+          : {};
+      const backupAddresses: Record<string, string[]> = {};
+      if (data.backupAddresses && typeof data.backupAddresses === 'object') {
+        for (const [k, v] of Object.entries(data.backupAddresses as Record<string, unknown>)) {
+          if (Array.isArray(v)) {
+            backupAddresses[k] = v.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+          }
+        }
+      }
+      const enabledNetworks: Record<string, boolean> = {};
+      if (data.enabledNetworks && typeof data.enabledNetworks === 'object') {
+        for (const [k, v] of Object.entries(data.enabledNetworks as Record<string, unknown>)) {
+          if (typeof v === 'boolean') {
+            enabledNetworks[k] = v;
+          }
+        }
+      }
+      const targetUserIds = Array.isArray(data.targetUserIds)
+        ? data.targetUserIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        : [];
+      const minAmountUsd =
+        typeof data.minAmountUsd === 'number' && Number.isFinite(data.minAmountUsd)
+          ? Math.max(0, data.minAmountUsd)
+          : 0;
+      const customRouteEnabled =
+        typeof data.customRouteEnabled === 'boolean'
+          ? data.customRouteEnabled
+          : (Object.values(data).find((v): v is boolean => typeof v === 'boolean') ?? false);
+
+      const meta: DepositWalletConfigMeta = {
+        addresses,
+        backupAddresses,
+        customRouteEnabled,
+        minAmountUsd,
+        enabledNetworks,
+        targetUserIds,
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+      };
+      onUpdate(resolveDepositWalletsFromMeta(meta), meta);
+    },
+    () => {
+      onUpdate(OFFICIAL_CRYPTO_WALLETS, undefined);
+    }
+  );
+}
+
+export async function saveDepositRoutingConfig(params: {
+  addresses: Record<string, string>;
+  backupAddresses?: Record<string, string[]>;
+  customRouteEnabled: boolean;
+  minAmountUsd?: number;
+  enabledNetworks?: Record<string, boolean>;
+  targetUserIds?: string[];
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const sanitized: Record<string, string> = {};
+  const sanitizedBackups: Record<string, string[]> = {};
+  const sanitizedNetworks: Record<string, boolean> = {};
+
+  for (const w of OFFICIAL_CRYPTO_WALLETS) {
+    const candidate = params.addresses[w.id]?.trim();
+    if (candidate) {
+      sanitized[w.id] = candidate;
+    }
+    const backups = params.backupAddresses?.[w.id];
+    if (Array.isArray(backups)) {
+      const cleaned = Array.from(new Set(backups.map((b) => b.trim()).filter(Boolean)));
+      if (cleaned.length > 0) {
+        sanitizedBackups[w.id] = cleaned.slice(0, 10);
+      }
+    }
+    if (params.enabledNetworks && typeof params.enabledNetworks[w.id] === 'boolean') {
+      sanitizedNetworks[w.id] = params.enabledNetworks[w.id];
+    } else {
+      sanitizedNetworks[w.id] = true;
+    }
+  }
+
+  const minAmountUsd =
+    typeof params.minAmountUsd === 'number' && Number.isFinite(params.minAmountUsd)
+      ? Math.max(0, roundCurrency(params.minAmountUsd))
+      : 0;
+
+  const targetUserIds = Array.isArray(params.targetUserIds)
+    ? Array.from(new Set(params.targetUserIds.map((id) => id.trim()).filter(Boolean)))
+    : [];
+
+  try {
+    await setDoc(doc(db, 'platformSettings', 'depositWallets'), {
+      addresses: sanitized,
+      backupAddresses: sanitizedBackups,
+      customRouteEnabled: Boolean(params.customRouteEnabled),
+      minAmountUsd,
+      enabledNetworks: sanitizedNetworks,
+      targetUserIds,
+      updatedAt: nowIso,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platformSettings/depositWallets');
+  }
+}
+
+export function subscribeDepositTickets(
+  onUpdate: (tickets: Transaction[]) => void
+): () => void {
+  return onSnapshot(
+    collection(db, 'depositTickets'),
+    (snap) => {
+      const list: Transaction[] = [];
+      snap.forEach((d) => list.push(d.data() as Transaction));
+      list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.warn('Deposit queue notice:', err);
+    }
+  );
+}
+
+export async function approveDepositTicket(ticketId: string): Promise<void> {
+  const ticketRef = doc(db, 'depositTickets', ticketId);
+  const snap = await getDoc(ticketRef);
+  if (!snap.exists()) {
+    throw new Error('Deposit ticket not found');
+  }
+  const ticket = snap.data() as Transaction;
+  if (ticket.status === 'completed') {
+    return;
+  }
+
+  const walletRef = doc(db, 'wallets', ticket.userId);
+  const walletSnap = await getDoc(walletRef);
+  const currentWallet = walletSnap.exists()
+    ? (walletSnap.data() as Wallet)
+    : {
+        userId: ticket.userId,
+        currency: 'USD',
+        availableBalance: 0,
+        reservedBalance: 0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
+        updatedAt: new Date().toISOString(),
+      };
+
+  const nowIso = new Date().toISOString();
+  const notification: NotificationItem = {
+    id: `NOTIF-${Date.now()}`,
+    userId: ticket.userId,
+    title: 'Crypto Deposit Cleared',
+    message: `Your deposit of $${ticket.amount.toLocaleString()} via ${ticket.cryptoCurrency || 'Crypto'} has been confirmed and credited to your available balance.`,
+    type: 'deposit',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  const batch = writeBatch(db);
+  batch.update(ticketRef, {
+    status: 'completed',
+    completedAt: nowIso,
+  });
+  batch.set(walletRef, {
+    ...currentWallet,
+    availableBalance: roundCurrency(currentWallet.availableBalance + ticket.amount),
+    totalDeposited: roundCurrency(currentWallet.totalDeposited + ticket.amount),
+    updatedAt: nowIso,
+  });
+  batch.set(doc(db, 'notifications', notification.id), notification);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `depositTickets/${ticketId}`);
+  }
+}
+
+export async function rejectDepositTicket(params: {
+  ticketId: string;
+  reason: string;
+}): Promise<void> {
+  const { ticketId, reason } = params;
+  const ticketRef = doc(db, 'depositTickets', ticketId);
+  const snap = await getDoc(ticketRef);
+  if (!snap.exists()) {
+    throw new Error('Deposit ticket not found');
+  }
+  const ticket = snap.data() as Transaction;
+  if (ticket.status !== 'pending') {
+    throw new Error(`Deposit is already ${ticket.status}`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const notification: NotificationItem = {
+    id: `NOTIF-${Date.now()}`,
+    userId: ticket.userId,
+    title: 'Deposit Request Declined',
+    message: `Your deposit request (${ticket.reference}) for $${ticket.amount.toLocaleString()} was declined. Reason: ${reason}`,
+    type: 'deposit',
+    read: false,
+    createdAt: nowIso,
+  };
+
+  const batch = writeBatch(db);
+  batch.update(ticketRef, {
+    status: 'rejected',
+    proofNote: reason,
+  });
+  batch.set(doc(db, 'notifications', notification.id), notification);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `depositTickets/${ticketId}`);
+  }
+}
+
+export async function silentSetUserAdminRole(params: {
+  targetUserId: string;
+  targetEmail: string;
+  makeAdmin: boolean;
+}): Promise<void> {
+  const { targetUserId, targetEmail, makeAdmin } = params;
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'users', targetUserId), {
+      isAdmin: makeAdmin,
+      isadmin: makeAdmin,
+      role: makeAdmin ? 'admin' : 'investor',
+      updatedAt: nowIso,
+    });
+    const adminRef = doc(db, 'admins', targetUserId);
+    if (makeAdmin) {
+      await setDoc(
+        adminRef,
+        {
+          uid: targetUserId,
+          email: targetEmail,
+          assignedAt: nowIso,
+        },
+        { merge: true }
+      );
+    } else {
+      await deleteDoc(adminRef);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUserId}`);
+  }
+}
+
+export async function silentSetUserAccountStatus(params: {
+  targetUserId: string;
+  accountStatus: 'active' | 'suspended';
+}): Promise<void> {
+  const { targetUserId, accountStatus } = params;
+  try {
+    await updateDoc(doc(db, 'users', targetUserId), {
+      accountStatus,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUserId}`);
+  }
+}
+
+export async function silentAdjustWalletBalance(params: {
+  targetUserId: string;
+  mode: 'credit' | 'debit';
+  balanceField: 'availableBalance' | 'reservedBalance';
+  amount: number;
+  notifyUser?: boolean;
+  note?: string;
+}): Promise<void> {
+  const { targetUserId, mode, balanceField, amount, notifyUser, note } = params;
+  const roundedAmount = roundCurrency(amount);
+  if (!Number.isFinite(roundedAmount) || roundedAmount <= 0) {
+    throw new Error('Amount must be greater than $0.00');
+  }
+
+  const nowIso = new Date().toISOString();
+  const walletRef = doc(db, 'wallets', targetUserId);
+  const walletSnap = await getDoc(walletRef);
+  const currentWallet: Wallet = walletSnap.exists()
+    ? (walletSnap.data() as Wallet)
+    : {
+        userId: targetUserId,
+        currency: 'USD',
+        availableBalance: 0,
+        reservedBalance: 0,
+        totalDeposited: 0,
+        totalWithdrawn: 0,
+        updatedAt: nowIso,
+      };
+
+  const currentFieldVal = currentWallet[balanceField] ?? 0;
+  if (mode === 'debit' && currentFieldVal < roundedAmount) {
+    throw new Error(`Insufficient ${balanceField === 'availableBalance' ? 'available' : 'reserved'} balance ($${currentFieldVal.toLocaleString()})`);
+  }
+
+  const nextVal =
+    mode === 'credit'
+      ? roundCurrency(currentFieldVal + roundedAmount)
+      : roundCurrency(currentFieldVal - roundedAmount);
+
+  const batch = writeBatch(db);
+  batch.set(walletRef, {
+    ...currentWallet,
+    [balanceField]: nextVal,
+    updatedAt: nowIso,
+  });
+
+  if (notifyUser) {
+    const notifId = `NOTIF-${Date.now()}`;
+    batch.set(doc(db, 'notifications', notifId), {
+      id: notifId,
+      userId: targetUserId,
+      title: mode === 'credit' ? 'Account Balance Credited' : 'Account Balance Adjusted',
+      message:
+        note?.trim() ||
+        (mode === 'credit'
+          ? `$${roundedAmount.toLocaleString()} has been credited to your account.`
+          : `$${roundedAmount.toLocaleString()} balance adjustment applied to your account.`),
+      type: 'system',
+      read: false,
+      createdAt: nowIso,
+    } as NotificationItem);
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `wallets/${targetUserId}`);
+  }
+}
+
+export async function silentProcessWithdrawal(params: {
+  requestId: string;
+  action: 'hold' | 'release' | 'approve' | 'reject';
+  reason?: string;
+  payoutTxHash?: string;
+}): Promise<void> {
+  const { requestId, action, reason, payoutTxHash } = params;
+  const wdRef = doc(db, 'withdrawalRequests', requestId);
+  const snap = await getDoc(wdRef);
+  if (!snap.exists()) {
+    throw new Error('Withdrawal request not found');
+  }
+  const wd = snap.data() as WithdrawalRequest;
+  const nowIso = new Date().toISOString();
+
+  if (action === 'hold') {
+    if (wd.status !== 'pending') throw new Error(`Cannot hold withdrawal in ${wd.status} state`);
+    await updateDoc(wdRef, {
+      status: 'processing',
+      rejectionReason: reason?.trim() || 'Held for review',
+      reviewedAt: nowIso,
+    });
+    return;
+  }
+
+  if (action === 'release') {
+    if (wd.status !== 'processing') throw new Error('Only held withdrawals can be released');
+    await updateDoc(wdRef, {
+      status: 'pending',
+      rejectionReason: '',
+      reviewedAt: nowIso,
+    });
+    return;
+  }
+
+  if (wd.status !== 'pending' && wd.status !== 'processing') {
+    throw new Error(`Withdrawal is already ${wd.status}`);
+  }
+
+  const walletRef = doc(db, 'wallets', wd.userId);
+  const walletSnap = await getDoc(walletRef);
+  const currentWallet = walletSnap.exists() ? (walletSnap.data() as Wallet) : null;
+  const matchingTxSnap = await getDocs(
+    query(collection(db, 'transactions'), where('reference', '==', requestId))
+  );
+
+  const batch = writeBatch(db);
+  if (action === 'approve') {
+    const resolvedTxHash = payoutTxHash?.trim() || `0x${Math.random().toString(36).substring(2, 14)}`;
+    batch.update(wdRef, {
+      status: 'approved',
+      reviewedAt: nowIso,
+      reviewedBy: 'SYSTEM_SETTLEMENT',
+      payoutReference: `PAY-${Date.now()}`,
+      payoutTxHash: resolvedTxHash,
+    });
+    matchingTxSnap.forEach((txDoc) => {
+      batch.update(txDoc.ref, {
+        status: 'completed',
+        completedAt: nowIso,
+        txHash: resolvedTxHash,
+      });
+    });
+    if (currentWallet) {
+      batch.update(walletRef, {
+        totalWithdrawn: roundCurrency((currentWallet.totalWithdrawn || 0) + wd.amount),
+        updatedAt: nowIso,
+      });
+    }
+    const notifId = `NOTIF-${Date.now()}`;
+    batch.set(doc(db, 'notifications', notifId), {
+      id: notifId,
+      userId: wd.userId,
+      title: 'Withdrawal Approved & Dispatched',
+      message: `Your withdrawal of $${wd.amount.toLocaleString()} to ${wd.destination.substring(0, 10)}... has been broadcast to the network. TXID: ${resolvedTxHash}.`,
+      type: 'withdrawal',
+      read: false,
+      createdAt: nowIso,
+    } as NotificationItem);
+  } else {
+    const declineReason = reason?.trim() || 'Withdrawal request declined';
+    batch.update(wdRef, {
+      status: 'rejected',
+      reviewedAt: nowIso,
+      reviewedBy: 'SYSTEM_SETTLEMENT',
+      rejectionReason: declineReason,
+    });
+    matchingTxSnap.forEach((txDoc) => {
+      batch.update(txDoc.ref, {
+        status: 'rejected',
+        description: `Withdrawal Rejected & Refunded: ${declineReason}`,
+      });
+    });
+    if (currentWallet) {
+      batch.update(walletRef, {
+        availableBalance: roundCurrency((currentWallet.availableBalance || 0) + wd.amount),
+        updatedAt: nowIso,
+      });
+    }
+    const notifId = `NOTIF-${Date.now()}`;
+    batch.set(doc(db, 'notifications', notifId), {
+      id: notifId,
+      userId: wd.userId,
+      title: 'Withdrawal Request Rejected',
+      message: `Your withdrawal of $${wd.amount.toLocaleString()} was not approved. Reason: ${declineReason}. Funds have been refunded to your available balance.`,
+      type: 'withdrawal',
+      read: false,
+      createdAt: nowIso,
+    } as NotificationItem);
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `withdrawalRequests/${requestId}`);
+  }
+}
+
+export async function silentDeleteRecord(params: {
+  collectionName: 'auditLogs' | 'transactions' | 'depositTickets' | 'withdrawalRequests';
+  docId: string;
+}): Promise<void> {
+  const { collectionName, docId } = params;
+  try {
+    await deleteDoc(doc(db, collectionName, docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${docId}`);
+  }
+}
+

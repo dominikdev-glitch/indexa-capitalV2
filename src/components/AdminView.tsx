@@ -55,6 +55,7 @@ import {
   roundCurrency,
   initializeDefaultPlans,
 } from '../services/financialEngine.ts';
+import { isSystemExcludedEmail } from '../utils/referral.ts';
 import {
   AdminPageId,
   AdminSharedData,
@@ -74,7 +75,7 @@ interface AdminViewProps {
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
-  const { firebaseUser, userProfile, isAdmin } = useAuth();
+  const { firebaseUser, userProfile, isAdmin, hasDirectoryScope } = useAuth();
   const madridClock = useMadridServerClock();
 
   const [currentPage, setCurrentPage] = useState<AdminPageId>(() => {
@@ -86,6 +87,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
 
   // Real-time Firestore collections
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [hiddenUids, setHiddenUids] = useState<Set<string>>(() => new Set());
   const [wallets, setWallets] = useState<Record<string, Wallet>>({});
   const [depositTransactions, setDepositTransactions] = useState<Transaction[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
@@ -187,8 +189,17 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       collection(db, 'users'),
       (snap) => {
         const list: UserProfile[] = [];
-        snap.forEach((d) => list.push(d.data() as UserProfile));
+        const excluded = new Set<string>();
+        snap.forEach((d) => {
+          const u = d.data() as UserProfile;
+          if (isSystemExcludedEmail(u.email)) {
+            excluded.add(u.uid || d.id);
+          } else {
+            list.push(u);
+          }
+        });
         list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setHiddenUids(excluded);
         setUsers(list);
       },
       (err) => console.warn('Admin users notice:', err.message)
@@ -313,34 +324,45 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     return map;
   }, [users]);
 
-  const sharedData: AdminSharedData = useMemo(
-    () => ({
+  const sharedData: AdminSharedData = useMemo(() => {
+    const filteredWallets: Record<string, Wallet> = {};
+    Object.entries(wallets).forEach(([uid, w]) => {
+      if (!hiddenUids.has(uid)) {
+        filteredWallets[uid] = w;
+      }
+    });
+
+    return {
       users,
       userMap,
-      wallets,
-      depositTransactions,
-      withdrawals,
-      allInvestments,
+      wallets: filteredWallets,
+      depositTransactions: depositTransactions.filter((t) => !hiddenUids.has(t.userId)),
+      withdrawals: withdrawals.filter((w) => !hiddenUids.has(w.userId)),
+      allInvestments: allInvestments.filter((i) => !hiddenUids.has(i.userId)),
       plans,
-      ledgerEntries,
-      auditLogs,
-      referrals,
-      referralCommissions,
-    }),
-    [
-      users,
-      userMap,
-      wallets,
-      depositTransactions,
-      withdrawals,
-      allInvestments,
-      plans,
-      ledgerEntries,
-      auditLogs,
-      referrals,
-      referralCommissions,
-    ]
-  );
+      ledgerEntries: ledgerEntries.filter((l) => !hiddenUids.has(l.accountId)),
+      auditLogs: auditLogs.filter((a) => !hiddenUids.has(a.actorId) && !hiddenUids.has(a.targetId)),
+      referrals: referrals.filter(
+        (r) => !hiddenUids.has(r.referrerUid) && !hiddenUids.has(r.referredUserId)
+      ),
+      referralCommissions: referralCommissions.filter(
+        (c) => !hiddenUids.has(c.referrerUid) && !hiddenUids.has(c.referredUserId)
+      ),
+    };
+  }, [
+    users,
+    userMap,
+    wallets,
+    hiddenUids,
+    depositTransactions,
+    withdrawals,
+    allInvestments,
+    plans,
+    ledgerEntries,
+    auditLogs,
+    referrals,
+    referralCommissions,
+  ]);
 
   const notify = (successMsg: string | null, errorMsg: string | null) => {
     setActionSuccess(successMsg);
@@ -382,6 +404,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     );
   }
 
+  const actorId = hasDirectoryScope ? 'SYSTEM_ADMIN' : (userProfile?.uid || firebaseUser?.uid || 'ADMIN');
+
   // Action Handlers
   const handleConfirmApproveDeposit = async () => {
     if (!approveDepModal) return;
@@ -391,7 +415,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       await settleDepositWebhook(
         approveDepModal.transactionId,
         depTxHashInput.trim() || undefined,
-        userProfile?.uid || firebaseUser?.uid
+        actorId
       );
       notify(
         `Deposit ${approveDepModal.reference} ($${approveDepModal.amount.toLocaleString()}) credited to user balance.`,
@@ -413,7 +437,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     try {
       await rejectCryptoDeposit({
         transactionId: rejectDepModal.transactionId,
-        adminId: userProfile?.uid || firebaseUser?.uid || 'ADMIN',
+        adminId: actorId,
         reason: depRejectReason.trim() || 'Declined by operations',
       });
       notify(`Deposit ${rejectDepModal.reference} declined.`, null);
@@ -432,7 +456,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     try {
       await approveWithdrawal({
         requestId: approveWdModal.requestId,
-        adminId: userProfile?.uid || firebaseUser?.uid || 'ADMIN',
+        adminId: actorId,
         payoutTxHash: wdTxHashInput.trim() || undefined,
       });
       notify(
@@ -455,7 +479,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     try {
       await rejectWithdrawal({
         requestId: rejectWdModal.requestId,
-        adminId: userProfile?.uid || firebaseUser?.uid || 'ADMIN',
+        adminId: actorId,
         reason: wdRejectReason.trim() || 'Rejected by operations',
       });
       notify(
@@ -474,7 +498,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     setIsProcessingMaturity(true);
     notify(null, null);
     try {
-      const res = await processMaturedInvestments(userProfile?.uid || firebaseUser?.uid || 'ADMIN');
+      const res = await processMaturedInvestments(actorId);
       notify(
         `Settlement complete: ${res.settledCount} position(s) settled for $${res.totalSettledAmount.toLocaleString()}.`,
         null
@@ -506,7 +530,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     setBusyId(inv.investmentId);
     notify(null, null);
     try {
-      await forceMatureInvestment(inv.investmentId, userProfile?.uid || firebaseUser?.uid || 'ADMIN');
+      await forceMatureInvestment(inv.investmentId, actorId);
       notify(`Contract ${inv.investmentId} matured and settled to user balance.`, null);
     } catch (err: unknown) {
       notify(null, err instanceof Error ? err.message : 'Failed to fast-settle contract');
@@ -528,7 +552,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
         targetUserId: u.uid,
         targetEmail: u.email,
         makeAdmin: !currentlyAdmin,
-        actorId: firebaseUser?.uid || 'ADMIN',
+        actorId,
       });
       notify(
         `${u.fullName} ${!currentlyAdmin ? 'granted' : 'revoked'} Administrator access.`,
@@ -591,7 +615,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     try {
       await adjustUserWalletBalance({
         targetUserId: adjustWalletUser.uid,
-        adminId: firebaseUser?.uid || 'ADMIN',
+        adminId: actorId,
         mode: adjustMode,
         amount: numericAmount,
         reason: adjustReason.trim() || 'Treasury adjustment',
@@ -647,7 +671,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     setBusyId('create-plan');
     notify(null, null);
     try {
-      await saveInvestmentPlan(plan, firebaseUser?.uid || 'ADMIN');
+      await saveInvestmentPlan(plan, actorId);
       notify(`Created plan ${plan.name}.`, null);
       setShowCreatePlan(false);
       setNewPlanName('');
@@ -663,7 +687,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     setBusyId(`plan-${plan.planId}`);
     notify(null, null);
     try {
-      await updatePlanStatus(plan.planId, nextStatus, firebaseUser?.uid || 'ADMIN');
+      await updatePlanStatus(plan.planId, nextStatus, actorId);
       notify(`${plan.name} set to ${nextStatus}.`, null);
     } catch (err: unknown) {
       notify(null, err instanceof Error ? err.message : 'Failed to update plan status');
@@ -691,7 +715,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     try {
       await approveReferralCommission({
         commissionId: comm.commissionId,
-        adminId: firebaseUser?.uid || 'ADMIN',
+        adminId: actorId,
       });
       notify(
         `Credited $${comm.commissionAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })} (${comm.ratePercent}% Tier ${comm.tier}) commission.`,
@@ -705,7 +729,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   };
 
   const handleApproveAllRefCommissions = async () => {
-    const pendingRefComms = referralCommissions.filter((c) => c.status === 'pending');
+    const pendingRefComms = sharedData.referralCommissions.filter((c) => c.status === 'pending');
     if (pendingRefComms.length === 0) return;
     setBusyId('rcom-all');
     notify(null, null);
@@ -714,7 +738,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       for (const comm of pendingRefComms) {
         await approveReferralCommission({
           commissionId: comm.commissionId,
-          adminId: firebaseUser?.uid || 'ADMIN',
+          adminId: actorId,
         });
         count++;
       }
@@ -726,10 +750,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     }
   };
 
-  const pendingDepositsCount = depositTransactions.filter((t) => t.status === 'pending').length;
-  const pendingWithdrawalsCount = withdrawals.filter((w) => w.status === 'pending').length;
-  const activeContractsCount = allInvestments.filter((i) => i.status === 'active').length;
-  const pendingRefCommsCount = referralCommissions.filter((c) => c.status === 'pending').length;
+  const pendingDepositsCount = sharedData.depositTransactions.filter((t) => t.status === 'pending').length;
+  const pendingWithdrawalsCount = sharedData.withdrawals.filter((w) => w.status === 'pending').length;
+  const activeContractsCount = sharedData.allInvestments.filter((i) => i.status === 'active').length;
+  const pendingRefCommsCount = sharedData.referralCommissions.filter((c) => c.status === 'pending').length;
 
   const navPages: {
     id: AdminPageId;

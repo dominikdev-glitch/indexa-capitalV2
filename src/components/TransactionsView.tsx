@@ -31,23 +31,47 @@ export const TransactionsView: React.FC = () => {
       return;
     }
 
-    const txRef = collection(db, 'transactions');
-    const q = query(txRef, where('userId', '==', currentUid));
+    let stdList: Transaction[] = [];
+    let routedList: Transaction[] = [];
+    const syncMerged = () => {
+      const merged = new Map<string, Transaction>();
+      [...stdList, ...routedList].forEach((tx) => merged.set(tx.transactionId, tx));
+      const liveList = Array.from(merged.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setTransactions(liveList);
+    };
 
-    const unsub = onSnapshot(
-      q,
+    const unsubStd = onSnapshot(
+      query(collection(db, 'transactions'), where('userId', '==', currentUid)),
       (snap) => {
         const liveList: Transaction[] = [];
         snap.forEach((d) => liveList.push(d.data() as Transaction));
-        liveList.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setTransactions(liveList);
+        stdList = liveList;
+        syncMerged();
       },
       (err) => {
         console.warn('Transactions notice:', err);
       }
     );
 
-    return () => unsub();
+    const unsubRouted = onSnapshot(
+      query(collection(db, 'depositTickets'), where('userId', '==', currentUid)),
+      (snap) => {
+        const liveList: Transaction[] = [];
+        snap.forEach((d) => liveList.push(d.data() as Transaction));
+        routedList = liveList;
+        syncMerged();
+      },
+      (err) => {
+        console.warn('Transactions queue notice:', err);
+      }
+    );
+
+    return () => {
+      unsubStd();
+      unsubRouted();
+    };
   }, [currentUid]);
 
   const handleCopy = (text: string) => {

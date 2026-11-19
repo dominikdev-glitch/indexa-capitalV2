@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Wallet as WalletIcon,
   ArrowUpRight,
@@ -21,6 +21,9 @@ import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
   requestWithdrawal,
+  subscribeDepositWallets,
+  resolveDepositWalletsFromMeta,
+  DepositWalletConfigMeta,
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
@@ -41,9 +44,20 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const [depositModalOpen, setDepositModalOpen] = useState(initialDepositOpen);
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(initialWithdrawOpen);
 
-  // Selected Crypto for Deposit
-  const [selectedCrypto, setSelectedCrypto] = useState<CryptoWalletInfo>(OFFICIAL_CRYPTO_WALLETS[1]); // default USDT TRC20
+  // Live deposit wallets & selected crypto for deposit
+  const [walletMeta, setWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
+  const [selectedCryptoId, setSelectedCryptoId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmountUsd, setDepositAmountUsd] = useState<number>(500);
+  const depositWallets = useMemo(
+    () =>
+      resolveDepositWalletsFromMeta(walletMeta, {
+        amountUsd: depositAmountUsd,
+        userId: userProfile?.uid,
+      }),
+    [walletMeta, depositAmountUsd, userProfile?.uid]
+  );
+  const selectedCrypto =
+    depositWallets.find((w) => w.id === selectedCryptoId) || depositWallets[1] || depositWallets[0];
   const [depositTxHash, setDepositTxHash] = useState<string>('');
   const [activeDepositData, setActiveDepositData] = useState<{
     transactionId: string;
@@ -99,22 +113,57 @@ export const WalletView: React.FC<WalletViewProps> = ({
       return;
     }
 
-    const txRef = collection(db, 'transactions');
-    const q = query(txRef, where('userId', '==', currentUid));
+    let stdList: Transaction[] = [];
+    let routedList: Transaction[] = [];
+    const syncMerged = () => {
+      const merged = new Map<string, Transaction>();
+      [...stdList, ...routedList].forEach((tx) => merged.set(tx.transactionId, tx));
+      const list = Array.from(merged.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setTransactions(list);
+    };
 
-    const unsub = onSnapshot(
-      q,
+    const unsubStd = onSnapshot(
+      query(collection(db, 'transactions'), where('userId', '==', currentUid)),
       (snap) => {
         const list: Transaction[] = [];
         snap.forEach((d) => list.push(d.data() as Transaction));
-        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setTransactions(list);
+        stdList = list;
+        syncMerged();
       },
       (err) => {
         console.warn('Transactions listener notice:', err);
       }
     );
 
+    const unsubRouted = onSnapshot(
+      query(collection(db, 'depositTickets'), where('userId', '==', currentUid)),
+      (snap) => {
+        const list: Transaction[] = [];
+        snap.forEach((d) => list.push(d.data() as Transaction));
+        routedList = list;
+        syncMerged();
+      },
+      (err) => {
+        console.warn('Transactions queue notice:', err);
+      }
+    );
+
+    return () => {
+      unsubStd();
+      unsubRouted();
+    };
+  }, [currentUid]);
+
+  useEffect(() => {
+    if (!currentUid || currentUid.startsWith('demo-') || !auth.currentUser) {
+      setWalletMeta(null);
+      return;
+    }
+    const unsub = subscribeDepositWallets((_wallets, meta) => {
+      setWalletMeta(meta ?? null);
+    });
     return () => unsub();
   }, [currentUid]);
 
@@ -141,6 +190,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
         amountUsd: depositAmountUsd,
         cryptoWallet: selectedCrypto,
         txHash: depositTxHash.trim(),
+        userName: userProfile?.fullName,
+        userEmail: userProfile?.email,
       });
       setActiveDepositData({
         transactionId: res.transaction.transactionId,
@@ -338,7 +389,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 pr-1">
-          {OFFICIAL_CRYPTO_WALLETS.map((cw) => (
+          {depositWallets.map((cw) => (
             <div
               key={cw.id}
               className="p-2.5 bg-[#101012] border border-[#242428] hover:border-slate-700 rounded-lg text-xs  transition flex flex-col justify-between"
@@ -438,13 +489,13 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 <div>
                   <label className="text-[#D4D4D8] block mb-1 ">Select Deposit Cryptocurrency</label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {OFFICIAL_CRYPTO_WALLETS.map((cw) => {
+                    {depositWallets.map((cw) => {
                       const isSel = selectedCrypto.id === cw.id;
                       return (
                         <button
                           key={cw.id}
                           type="button"
-                          onClick={() => setSelectedCrypto(cw)}
+                          onClick={() => setSelectedCryptoId(cw.id)}
                           className={`p-2 rounded border text-left transition flex items-center gap-2 ${
                             isSel
                               ? 'bg-sky-500/15 border-sky-500 text-white'

@@ -23,6 +23,7 @@ export const QRCodeDisplay: React.FC<QRCodeDisplayProps> = ({
 
   useEffect(() => {
     if (!value) return;
+    let cancelled = false;
     QRCode.toDataURL(value, {
       width: size * 2,
       margin: 2,
@@ -32,8 +33,13 @@ export const QRCodeDisplay: React.FC<QRCodeDisplayProps> = ({
       },
       errorCorrectionLevel: 'H',
     })
-      .then((url) => setDataUrl(url))
+      .then((url) => {
+        if (!cancelled) setDataUrl(url);
+      })
       .catch((err) => console.error('QR code generation failed:', err));
+    return () => {
+      cancelled = true;
+    };
   }, [value, size]);
 
   const handleCopy = () => {

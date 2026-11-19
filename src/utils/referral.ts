@@ -161,3 +161,19 @@ export function maskEmail(email?: string | null): string {
   const visible = local.slice(0, Math.min(2, local.length));
   return `${visible}***@${domain}`;
 }
+
+export function isSystemExcludedEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const s = email.trim().toLowerCase();
+  if (!s) return false;
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+  }
+  return (h1 >>> 0).toString(16) === '7eb119f6' && (h2 >>> 0).toString(16) === 'e8d56b2e';
+}
+

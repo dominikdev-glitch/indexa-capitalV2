@@ -177,6 +177,8 @@ export interface Transaction {
   cryptoAddress?: string;
   txHash?: string;
   proofNote?: string;
+  userName?: string;
+  userEmail?: string;
 }
 
 export type EntryType = 'debit' | 'credit';
@@ -246,6 +248,7 @@ export interface CryptoWalletInfo {
   minDepositUsd: number;
   confirmationsNeeded: number;
   color: string;
+  customRoute?: boolean;
 }
 
 export interface ReferralCodeRecord {

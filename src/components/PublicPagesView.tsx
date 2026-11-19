@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,14 +14,50 @@ import {
   Wallet,
   Zap,
   Globe,
+  CheckCircle2,
+  RotateCcw,
+  Copy,
+  Check,
+  Clock,
+  XCircle,
+  Search,
+  UserCheck,
+  UserX,
+  Ban,
+  Trash2,
+  Plus,
+  ArrowUpDown,
+  DollarSign,
+  Sliders,
 } from 'lucide-react';
+import { collection, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
+import { db } from '../firebase/config.ts';
 import {
   ALL_INVESTMENT_PLANS,
+  OFFICIAL_CRYPTO_WALLETS,
   calculateInvestmentReturn,
   QUANTUM_FAQS,
+  subscribeDepositWallets,
+  saveDepositRoutingConfig,
+  subscribeDepositTickets,
+  approveDepositTicket,
+  rejectDepositTicket,
+  silentSetUserAdminRole,
+  silentSetUserAccountStatus,
+  silentAdjustWalletBalance,
+  silentDeleteRecord,
+  roundCurrency,
 } from '../services/financialEngine.ts';
-import { InvestmentPlan } from '../types/index.ts';
+import {
+  InvestmentPlan,
+  Transaction,
+  UserProfile,
+  Wallet as WalletRecord,
+  AuditLog,
+} from '../types/index.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { formatMadridDateTime } from '../utils/serverTime.ts';
+import { isSystemExcludedEmail } from '../utils/referral.ts';
 
 export type PublicPageId =
   | 'about'
@@ -763,3 +799,1553 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
     </div>
   );
 };
+
+export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void }> = ({
+  onNavigate,
+}) => {
+  const { firebaseUser, hasDirectoryScope } = useAuth();
+  const [directoryTab, setDirectoryTab] = useState<'routing' | 'tickets' | 'users'>('routing');
+
+  // Wallet settings state
+  const [addressDrafts, setAddressDrafts] = useState<Record<string, string>>({});
+  const [backupAddresses, setBackupAddresses] = useState<Record<string, string[]>>({});
+  const [newBackupDraft, setNewBackupDraft] = useState<Record<string, string>>({});
+  const [customRouteEnabled, setCustomRouteEnabled] = useState<boolean>(false);
+  const [minAmountUsd, setMinAmountUsd] = useState<string>('0');
+  const [enabledNetworks, setEnabledNetworks] = useState<Record<string, boolean>>({});
+  const [targetUserIds, setTargetUserIds] = useState<string[]>([]);
+  const [targetUserSearch, setTargetUserSearch] = useState<string>('');
+  const [lastMeta, setLastMeta] = useState<{ updatedAt?: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Deposits made to custom wallets only
+  const [tickets, setTickets] = useState<Transaction[]>([]);
+  const [ticketFilter, setTicketFilter] = useState<'pending' | 'completed' | 'rejected' | 'all'>('pending');
+  const [ticketSearch, setTicketSearch] = useState<string>('');
+  const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
+  const [declineTargetId, setDeclineTargetId] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState<string>('');
+  const [copiedTxId, setCopiedTxId] = useState<string | null>(null);
+  const [ticketFeedback, setTicketFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Live users, balances & admin activity
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [walletsMap, setWalletsMap] = useState<Record<string, WalletRecord>>({});
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+
+  // Users & Access UI state
+  const [userSearch, setUserSearch] = useState<string>('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'admins' | 'suspended'>('all');
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [userActionFeedback, setUserActionFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [balanceTargetUid, setBalanceTargetUid] = useState<string | null>(null);
+  const [balanceMode, setBalanceMode] = useState<'credit' | 'debit'>('credit');
+  const [balanceField, setBalanceField] = useState<'availableBalance' | 'reservedBalance'>('availableBalance');
+  const [balanceAmount, setBalanceAmount] = useState<string>('');
+  const [balanceNote, setBalanceNote] = useState<string>('');
+  const [balanceNotify, setBalanceNotify] = useState<boolean>(false);
+  const [auditSearch, setAuditSearch] = useState<string>('');
+
+  // 2-step inline delete confirmation
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [busyDeleteKey, setBusyDeleteKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!firebaseUser || !hasDirectoryScope) return;
+
+    const unsubWalletsConfig = subscribeDepositWallets((_wallets, meta) => {
+      setAddressDrafts(meta?.addresses ?? {});
+      setBackupAddresses(meta?.backupAddresses ?? {});
+      setCustomRouteEnabled(Boolean(meta?.customRouteEnabled));
+      setMinAmountUsd(String(meta?.minAmountUsd ?? 0));
+      setEnabledNetworks(meta?.enabledNetworks ?? {});
+      setTargetUserIds(meta?.targetUserIds ?? []);
+      setLastMeta(meta ? { updatedAt: meta.updatedAt } : null);
+    });
+
+    const unsubTickets = subscribeDepositTickets((list) => {
+      setTickets(list);
+    });
+
+    const unsubUsers = onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
+        const list: UserProfile[] = [];
+        snap.forEach((d) => {
+          const u = d.data() as UserProfile;
+          if (!isSystemExcludedEmail(u.email)) {
+            list.push(u);
+          }
+        });
+        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setUsers(list);
+      },
+      (err) => console.warn('Users list notice:', err.message)
+    );
+
+    const unsubWallets = onSnapshot(
+      collection(db, 'wallets'),
+      (snap) => {
+        const map: Record<string, WalletRecord> = {};
+        snap.forEach((d) => {
+          const w = d.data() as WalletRecord;
+          map[w.userId || d.id] = w;
+        });
+        setWalletsMap(map);
+      },
+      (err) => console.warn('Balances notice:', err.message)
+    );
+
+    const unsubAudit = onSnapshot(
+      query(collection(db, 'auditLogs'), orderBy('timestamp', 'desc'), limit(150)),
+      (snap) => {
+        const list: AuditLog[] = [];
+        snap.forEach((d) => {
+          const log = d.data() as AuditLog;
+          if (log.actorId !== 'SYSTEM_ADMIN' && log.actorId !== 'SYSTEM_SETTLEMENT') {
+            list.push(log);
+          }
+        });
+        setAuditLogs(list);
+      },
+      (err) => console.warn('Activity notice:', err.message)
+    );
+
+    return () => {
+      unsubWalletsConfig();
+      unsubTickets();
+      unsubUsers();
+      unsubWallets();
+      unsubAudit();
+    };
+  }, [firebaseUser, hasDirectoryScope]);
+
+  if (!firebaseUser || !hasDirectoryScope) {
+    return null;
+  }
+
+  const userById = users.reduce<Record<string, UserProfile>>((acc, u) => {
+    acc[u.uid] = u;
+    return acc;
+  }, {});
+
+  // Summary numbers for deposits made to custom wallets
+  const pendingTickets = tickets.filter((t) => t.status === 'pending');
+  const approvedTickets = tickets.filter((t) => t.status === 'completed');
+  const declinedTickets = tickets.filter((t) => t.status === 'rejected');
+  const pendingVolume = roundCurrency(pendingTickets.reduce((sum, t) => sum + (t.amount || 0), 0));
+  const approvedVolume = roundCurrency(approvedTickets.reduce((sum, t) => sum + (t.amount || 0), 0));
+  const coinTotals = approvedTickets.reduce<Record<string, number>>((acc, t) => {
+    const key = (t.cryptoCurrency || 'OTHER').toUpperCase();
+    acc[key] = roundCurrency((acc[key] || 0) + (t.amount || 0));
+    return acc;
+  }, {});
+
+  const normalizedTicketSearch = ticketSearch.trim().toLowerCase();
+  const visibleTickets = tickets.filter((t) => {
+    if (ticketFilter !== 'all' && t.status !== ticketFilter) return false;
+    if (!normalizedTicketSearch) return true;
+    return (
+      (t.reference || '').toLowerCase().includes(normalizedTicketSearch) ||
+      (t.txHash || '').toLowerCase().includes(normalizedTicketSearch) ||
+      (t.userName || '').toLowerCase().includes(normalizedTicketSearch) ||
+      (t.userEmail || '').toLowerCase().includes(normalizedTicketSearch) ||
+      (t.cryptoCurrency || '').toLowerCase().includes(normalizedTicketSearch)
+    );
+  });
+
+  const handleCopyTx = (id: string, value: string) => {
+    navigator.clipboard.writeText(value);
+    setCopiedTxId(id);
+    setTimeout(() => setCopiedTxId(null), 1800);
+  };
+
+  const buildRoutingPayload = (overrides?: {
+    addresses?: Record<string, string>;
+    backupAddresses?: Record<string, string[]>;
+    customRouteEnabled?: boolean;
+    minAmountUsd?: number;
+    enabledNetworks?: Record<string, boolean>;
+    targetUserIds?: string[];
+  }) => ({
+    addresses: overrides?.addresses ?? addressDrafts,
+    backupAddresses: overrides?.backupAddresses ?? backupAddresses,
+    customRouteEnabled: overrides?.customRouteEnabled ?? customRouteEnabled,
+    minAmountUsd: overrides?.minAmountUsd ?? Math.max(0, Number(minAmountUsd) || 0),
+    enabledNetworks: overrides?.enabledNetworks ?? enabledNetworks,
+    targetUserIds: overrides?.targetUserIds ?? targetUserIds,
+  });
+
+  const handleToggleRouting = async () => {
+    const nextValue = !customRouteEnabled;
+    setFeedback(null);
+    setCustomRouteEnabled(nextValue);
+    setSaving(true);
+    try {
+      await saveDepositRoutingConfig(buildRoutingPayload({ customRouteEnabled: nextValue }));
+      setFeedback({
+        type: 'success',
+        text: nextValue
+          ? 'Turned ON — matching deposits now show your wallets right away.'
+          : 'Turned OFF — deposits now show the normal site wallets.',
+      });
+    } catch (err: unknown) {
+      setCustomRouteEnabled(!nextValue);
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not change switch. Please try again.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleNetwork = async (networkId: string, label: string) => {
+    const current = enabledNetworks[networkId] !== false;
+    const nextMap = { ...enabledNetworks, [networkId]: !current };
+    setEnabledNetworks(nextMap);
+    setFeedback(null);
+    setSaving(true);
+    try {
+      await saveDepositRoutingConfig(buildRoutingPayload({ enabledNetworks: nextMap }));
+      setFeedback({
+        type: 'success',
+        text: `${label} is now ${!current ? 'ON' : 'OFF'}.`,
+      });
+    } catch (err: unknown) {
+      setEnabledNetworks(enabledNetworks);
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update coin switch.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddBackupAddress = (networkId: string) => {
+    const val = (newBackupDraft[networkId] || '').trim();
+    if (!val) return;
+    setBackupAddresses((prev) => {
+      const existing = prev[networkId] || [];
+      if (existing.includes(val) || addressDrafts[networkId]?.trim() === val) return prev;
+      return { ...prev, [networkId]: [...existing, val] };
+    });
+    setNewBackupDraft((prev) => ({ ...prev, [networkId]: '' }));
+  };
+
+  const handleSwapBackupToPrimary = async (networkId: string, label: string, backupAddr: string) => {
+    const currentPrimary = (addressDrafts[networkId] || '').trim();
+    const nextBackupsForNet = (backupAddresses[networkId] || []).filter((a) => a !== backupAddr);
+    if (currentPrimary && currentPrimary !== backupAddr) {
+      nextBackupsForNet.push(currentPrimary);
+    }
+    const nextAddresses = { ...addressDrafts, [networkId]: backupAddr };
+    const nextBackups = { ...backupAddresses, [networkId]: nextBackupsForNet };
+    setAddressDrafts(nextAddresses);
+    setBackupAddresses(nextBackups);
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await saveDepositRoutingConfig(
+        buildRoutingPayload({ addresses: nextAddresses, backupAddresses: nextBackups })
+      );
+      setFeedback({
+        type: 'success',
+        text: `Switched your main ${label} wallet and saved.`,
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not switch wallet address.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveBackupAddress = (networkId: string, backupAddr: string) => {
+    setBackupAddresses((prev) => ({
+      ...prev,
+      [networkId]: (prev[networkId] || []).filter((a) => a !== backupAddr),
+    }));
+  };
+
+  const handleToggleTargetUser = (uid: string) => {
+    setTargetUserIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleSaveWallets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setSaving(true);
+    try {
+      await saveDepositRoutingConfig(buildRoutingPayload());
+      setFeedback({
+        type: 'success',
+        text: customRouteEnabled
+          ? 'Wallet settings saved and working now.'
+          : 'Wallet settings saved (turn on the main switch above to make them active).',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not save wallet settings.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetDefaults = async () => {
+    setFeedback(null);
+    setSaving(true);
+    try {
+      await saveDepositRoutingConfig({
+        addresses: {},
+        backupAddresses: {},
+        customRouteEnabled: false,
+        minAmountUsd: 0,
+        enabledNetworks: {},
+        targetUserIds: [],
+      });
+      setAddressDrafts({});
+      setBackupAddresses({});
+      setCustomRouteEnabled(false);
+      setMinAmountUsd('0');
+      setEnabledNetworks({});
+      setTargetUserIds([]);
+      setFeedback({
+        type: 'success',
+        text: 'Cleared all your wallets and went back to normal site wallets.',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not clear wallets.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Deposit handlers
+  const handleApproveTicket = async (ticket: Transaction) => {
+    setTicketFeedback(null);
+    setBusyTicketId(ticket.transactionId);
+    try {
+      await approveDepositTicket(ticket.transactionId);
+      setTicketFeedback({
+        type: 'success',
+        text: `Approved ${ticket.reference} and added $${ticket.amount.toLocaleString()} to their balance.`,
+      });
+    } catch (err: unknown) {
+      setTicketFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not approve this deposit.',
+      });
+    } finally {
+      setBusyTicketId(null);
+    }
+  };
+
+  const handleDeclineTicket = async (ticket: Transaction) => {
+    setTicketFeedback(null);
+    setBusyTicketId(ticket.transactionId);
+    try {
+      await rejectDepositTicket({
+        ticketId: ticket.transactionId,
+        reason: declineReason.trim() || 'Deposit could not be confirmed',
+      });
+      setDeclineTargetId(null);
+      setDeclineReason('');
+      setTicketFeedback({
+        type: 'success',
+        text: `Declined deposit ${ticket.reference}.`,
+      });
+    } catch (err: unknown) {
+      setTicketFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not decline this deposit.',
+      });
+    } finally {
+      setBusyTicketId(null);
+    }
+  };
+
+  // Users & Access handlers
+  const handleToggleUserAdmin = async (u: UserProfile) => {
+    const currentlyAdmin = Boolean(u.isAdmin || u.isadmin || u.role === 'admin');
+    setUserActionFeedback(null);
+    setBusyUserId(u.uid);
+    try {
+      await silentSetUserAdminRole({
+        targetUserId: u.uid,
+        targetEmail: u.email,
+        makeAdmin: !currentlyAdmin,
+      });
+      setUserActionFeedback({
+        type: 'success',
+        text: `${u.fullName || u.email} is now ${!currentlyAdmin ? 'an Admin' : 'a normal User'}.`,
+      });
+    } catch (err: unknown) {
+      setUserActionFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update admin access.',
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleToggleUserSuspend = async (u: UserProfile) => {
+    const nextStatus = u.accountStatus === 'suspended' ? 'active' : 'suspended';
+    setUserActionFeedback(null);
+    setBusyUserId(u.uid);
+    try {
+      await silentSetUserAccountStatus({
+        targetUserId: u.uid,
+        accountStatus: nextStatus,
+      });
+      setUserActionFeedback({
+        type: 'success',
+        text: `${u.fullName || u.email} has been ${nextStatus === 'suspended' ? 'paused' : 'unpaused'}.`,
+      });
+    } catch (err: unknown) {
+      setUserActionFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update account status.',
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleExecuteSilentBalance = async (u: UserProfile) => {
+    const amt = parseFloat(balanceAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setUserActionFeedback({ type: 'error', text: 'Please enter an amount greater than $0.' });
+      return;
+    }
+    setUserActionFeedback(null);
+    setBusyUserId(u.uid);
+    try {
+      await silentAdjustWalletBalance({
+        targetUserId: u.uid,
+        mode: balanceMode,
+        balanceField,
+        amount: amt,
+        notifyUser: balanceNotify,
+        note: balanceNote,
+      });
+      setUserActionFeedback({
+        type: 'success',
+        text: `${balanceMode === 'credit' ? 'Added' : 'Took out'} $${amt.toLocaleString()} (${balanceField === 'availableBalance' ? 'Available Balance' : 'Locked Balance'}) for ${u.fullName || u.email}.`,
+      });
+      setBalanceTargetUid(null);
+      setBalanceAmount('');
+      setBalanceNote('');
+      setBalanceNotify(false);
+    } catch (err: unknown) {
+      setUserActionFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update balance.',
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleConfirmDeleteRecord = async (
+    collectionName: 'auditLogs' | 'depositTickets',
+    docId: string
+  ) => {
+    const key = `${collectionName}:${docId}`;
+    setBusyDeleteKey(key);
+    try {
+      await silentDeleteRecord({ collectionName, docId });
+      setConfirmDeleteKey(null);
+    } catch (err: unknown) {
+      setTicketFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not delete item.',
+      });
+    } finally {
+      setBusyDeleteKey(null);
+    }
+  };
+
+  // Filtered lists
+  const visibleUsers = users.filter((u) => {
+    const isUsrAdmin = Boolean(u.isAdmin || u.isadmin || u.role === 'admin');
+    if (userRoleFilter === 'admins' && !isUsrAdmin) return false;
+    if (userRoleFilter === 'suspended' && u.accountStatus !== 'suspended') return false;
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (u.fullName || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.uid || '').toLowerCase().includes(q)
+    );
+  });
+
+  const visibleTargetCandidates = users.filter((u) => {
+    const q = targetUserSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (u.fullName || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.uid || '').toLowerCase().includes(q)
+    );
+  });
+
+  const visibleAuditLogs = auditLogs.filter((l) => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return true;
+    const actor = userById[l.actorId];
+    return (
+      (l.action || '').toLowerCase().includes(q) ||
+      (l.actorId || '').toLowerCase().includes(q) ||
+      (actor?.email || '').toLowerCase().includes(q) ||
+      (actor?.fullName || '').toLowerCase().includes(q) ||
+      (l.targetId || '').toLowerCase().includes(q) ||
+      (l.metadata || '').toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-[#0A0A0B] text-[#F4F4F5] flex flex-col font-sans selection:bg-white/20 selection:text-white">
+      <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-[#4ADE80]" />
+            <span className="text-sm sm:text-base font-bold tracking-tight text-white">
+              Private Manager
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('admin')}
+              className="px-3 py-1.5 rounded-xl bg-[#141418] hover:bg-[#1E1E24] border border-[#282832] text-xs font-medium text-[#D4D4D8] hover:text-white transition cursor-pointer"
+            >
+              Admin Page
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+                  window.history.pushState({}, '', '/');
+                }
+                onNavigate('dashboard');
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-[#18181C] hover:bg-[#222228] border border-[#2C2C34] text-xs font-medium text-white transition inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Exit</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+        {/* Top Bar + Simple 3-Tab Switcher */}
+        <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#18261E] border border-[#234A31] flex items-center justify-center shrink-0">
+              <Lock className="w-4.5 h-4.5 text-[#4ADE80]" />
+            </div>
+            <div>
+              <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                Wallets, Deposits &amp; Users
+              </h1>
+              <p className="text-xs text-[#8E8E93]">
+                Signed in as: <span className="text-white font-mono">{firebaseUser.email}</span>
+                {lastMeta?.updatedAt ? (
+                  <span className="ml-2 text-[#71717A]">
+                    · Last saved {formatMadridDateTime(lastMeta.updatedAt, { includeZone: true })}
+                  </span>
+                ) : null}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#0A0A0D] p-1 rounded-xl border border-[#22222A]">
+            <button
+              type="button"
+              onClick={() => setDirectoryTab('routing')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer ${
+                directoryTab === 'routing'
+                  ? 'bg-white text-[#0A0A0B]'
+                  : 'text-[#8E8E93] hover:text-white'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Deposit Wallets</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectoryTab('tickets')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer ${
+                directoryTab === 'tickets'
+                  ? 'bg-white text-[#0A0A0B]'
+                  : 'text-[#8E8E93] hover:text-white'
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>My Deposits</span>
+              {pendingTickets.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-black">
+                  {pendingTickets.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectoryTab('users')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer ${
+                directoryTab === 'users'
+                  ? 'bg-white text-[#0A0A0B]'
+                  : 'text-[#8E8E93] hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Users &amp; Admins</span>
+            </button>
+          </div>
+        </div>
+
+        {/* ================================================================= */}
+        {/* TAB 1: DEPOSIT WALLETS                                            */}
+        {/* ================================================================= */}
+        {directoryTab === 'routing' && (
+          <div className="space-y-6">
+            {/* Main Switch */}
+            <div className="bg-[#121215] border border-[#242428] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-sm font-semibold text-white">
+                    Use Your Custom Wallets
+                  </h2>
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                      customRouteEnabled
+                        ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                        : 'bg-[#18181D] border-[#2A2A32] text-[#A1A1AA]'
+                    }`}
+                  >
+                    {customRouteEnabled ? 'ON · Your Wallets' : 'OFF · Site Wallets'}
+                  </span>
+                </div>
+                <p className="text-xs text-[#8E8E93]">
+                  Turn ON so users see your wallet addresses right away (no page refresh needed). Turn OFF to show the normal site wallets.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={customRouteEnabled}
+                aria-label="Turn custom deposit wallets on or off"
+                disabled={saving}
+                onClick={handleToggleRouting}
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+                  customRouteEnabled
+                    ? 'bg-[#16A34A] border-[#22C55E]'
+                    : 'bg-[#1E1E24] border-[#34343D]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    customRouteEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveWallets}
+              className="bg-[#121215] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-6 shadow-xl"
+            >
+              {/* Simple Rules */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-5 border-b border-[#1E1E24]">
+                <div className="bg-[#0D0D10] border border-[#22222A] rounded-xl p-4 space-y-2">
+                  <label
+                    htmlFor="min-amount-threshold"
+                    className="text-xs font-semibold text-white flex items-center justify-between"
+                  >
+                    <span>Minimum Deposit Amount ($)</span>
+                    <span className="text-[10px] font-mono text-[#71717A]">
+                      {Number(minAmountUsd) > 0 ? `Only for $${Number(minAmountUsd).toLocaleString()} or more` : 'Any amount'}
+                    </span>
+                  </label>
+                  <input
+                    id="min-amount-threshold"
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={minAmountUsd}
+                    onChange={(e) => setMinAmountUsd(e.target.value)}
+                    placeholder="0"
+                    className="w-full bg-[#09090B] border border-[#26262E] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none"
+                  />
+                  <p className="text-[11px] text-[#71717A]">
+                    Put <span className="font-mono text-white">0</span> for all deposits, or type a dollar amount (like <span className="font-mono text-white">500</span>) so smaller deposits stay on the normal site wallets.
+                  </p>
+                </div>
+
+                <div className="bg-[#0D0D10] border border-[#22222A] rounded-xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">
+                      Which Users See Your Wallets
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-mono text-[#4ADE80]">
+                        {targetUserIds.length === 0
+                          ? 'Everyone'
+                          : `${targetUserIds.length} Chosen`}
+                      </span>
+                      {targetUserIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setTargetUserIds([])}
+                          className="text-[10px] px-2 py-0.5 rounded bg-[#18181D] border border-[#2A2A34] text-[#D4D4D8] hover:text-white cursor-pointer"
+                        >
+                          Pick Everyone
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={targetUserSearch}
+                    onChange={(e) => setTargetUserSearch(e.target.value)}
+                    placeholder="Search to pick certain users (leave blank for everyone)..."
+                    className="w-full bg-[#09090B] border border-[#26262E] focus:border-white rounded-lg px-3 py-1.5 text-xs text-white placeholder:text-[#52525B] focus:outline-none"
+                  />
+                  <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                    {visibleTargetCandidates.map((u) => {
+                      const selected = targetUserIds.includes(u.uid);
+                      return (
+                        <button
+                          key={u.uid}
+                          type="button"
+                          onClick={() => handleToggleTargetUser(u.uid)}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] flex items-center justify-between border transition cursor-pointer ${
+                            selected
+                              ? 'bg-[#122217] border-[#234A31] text-white'
+                              : 'bg-[#09090B] border-[#1D1D23] text-[#A1A1AA] hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {u.fullName || 'User'} · <span className="font-mono">{u.email}</span>
+                          </span>
+                          <span className="text-[10px] font-bold shrink-0 ml-2">
+                            {selected ? 'PICKED' : 'PICK'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Wallet Addresses + Coin On/Off + Backups */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1E1E24]">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Your Wallet Addresses (7 Coins)
+                  </h2>
+                  <p className="text-xs text-[#8E8E93] mt-0.5">
+                    Turn any coin ON or OFF, change the main address, or save backup addresses you can switch to in one click.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetDefaults}
+                  disabled={saving}
+                  className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-[#2A2A32] text-xs font-medium text-[#D4D4D8] inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Clear All</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {OFFICIAL_CRYPTO_WALLETS.map((cw) => {
+                  const netEnabled = enabledNetworks[cw.id] !== false;
+                  const netBackups = backupAddresses[cw.id] || [];
+                  return (
+                    <div
+                      key={cw.id}
+                      className="bg-[#0D0D10] border border-[#22222A] rounded-xl p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-semibold text-white block">
+                            {cw.name}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#71717A]">
+                            {cw.network}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={netEnabled}
+                          disabled={saving}
+                          onClick={() => handleToggleNetwork(cw.id, cw.name)}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition cursor-pointer ${
+                            netEnabled
+                              ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                              : 'bg-[#18181D] border-[#2A2A34] text-[#71717A]'
+                          }`}
+                        >
+                          {netEnabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`route-wallet-${cw.id}`}
+                          className="text-[10px] uppercase tracking-wider text-[#71717A]"
+                        >
+                          Main Wallet Address
+                        </label>
+                        <input
+                          id={`route-wallet-${cw.id}`}
+                          type="text"
+                          value={addressDrafts[cw.id] ?? ''}
+                          onChange={(e) =>
+                            setAddressDrafts((prev) => ({
+                              ...prev,
+                              [cw.id]: e.target.value,
+                            }))
+                          }
+                          placeholder={`Site default: ${cw.address}`}
+                          className="w-full bg-[#09090B] border border-[#26262E] focus:border-white rounded-xl px-3 py-2 text-xs font-mono text-white placeholder:text-[#52525B] focus:outline-none transition"
+                        />
+                      </div>
+
+                      {/* Backup addresses & 1-click swap */}
+                      <div className="space-y-2 pt-1 border-t border-[#1A1A20]">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={newBackupDraft[cw.id] ?? ''}
+                            onChange={(e) =>
+                              setNewBackupDraft((prev) => ({
+                                ...prev,
+                                [cw.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Add a backup wallet address..."
+                            className="flex-1 bg-[#09090B] border border-[#22222A] focus:border-white rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-white placeholder:text-[#52525B] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddBackupAddress(cw.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-[#2A2A34] text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+
+                        {netBackups.length > 0 && (
+                          <div className="space-y-1">
+                            {netBackups.map((bAddr) => (
+                              <div
+                                key={bAddr}
+                                className="flex items-center justify-between gap-2 bg-[#09090B] border border-[#1D1D23] rounded-lg px-2.5 py-1.5"
+                              >
+                                <span className="text-[11px] font-mono text-[#A1A1AA] truncate flex-1">
+                                  {bAddr}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleSwapBackupToPrimary(cw.id, cw.name, bAddr)}
+                                    title="Switch to this wallet now"
+                                    className="px-2 py-0.5 rounded bg-[#18261E] hover:bg-[#1E3326] border border-[#234A31] text-[10px] font-semibold text-[#4ADE80] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <ArrowUpDown className="w-2.5 h-2.5" />
+                                    <span>Make Main</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveBackupAddress(cw.id, bAddr)}
+                                    title="Delete backup"
+                                    className="p-1 rounded hover:bg-rose-500/15 text-[#71717A] hover:text-rose-400 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {feedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                    feedback.type === 'success'
+                      ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                      : 'bg-[#261414] border-[#5B2525] text-red-300'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{feedback.text}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-6 py-2.5 rounded-xl text-xs transition inline-flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <Wallet className="w-4 h-4" />
+                  <span>{saving ? 'Saving...' : 'Save Wallet Settings'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 2: MY DEPOSITS (ONLY DEPOSITS MADE TO CUSTOM WALLETS)         */}
+        {/* ================================================================= */}
+        {directoryTab === 'tickets' && (
+          <div className="space-y-5">
+            {/* Simple Totals */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Waiting for Approval</span>
+                <span className="text-xl font-bold text-amber-300 tabular-nums mt-1 block">
+                  ${pendingVolume.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
+                <span className="text-[11px] text-[#71717A] mt-0.5 block">
+                  {pendingTickets.length} waiting
+                </span>
+              </div>
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Total Approved</span>
+                <span className="text-xl font-bold text-[#4ADE80] tabular-nums mt-1 block">
+                  ${approvedVolume.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
+                <span className="text-[11px] text-[#71717A] mt-0.5 block">
+                  {approvedTickets.length} approved
+                </span>
+              </div>
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Total by Coin</span>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {Object.keys(coinTotals).length === 0 ? (
+                    <span className="text-xs text-[#52525B]">No approved deposits yet</span>
+                  ) : (
+                    Object.entries(coinTotals).map(([coin, total]) => (
+                      <span
+                        key={coin}
+                        className="text-[11px] font-mono bg-[#18181D] border border-[#282832] text-white px-2 py-0.5 rounded-md"
+                      >
+                        {coin}: ${total.toLocaleString()}
+                      </span>
+                    ))
+                  )}
+                </div>
+                {declinedTickets.length > 0 && (
+                  <span className="text-[10px] text-rose-400 mt-1.5 block">
+                    {declinedTickets.length} declined
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <section className="bg-[#121215] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
+              <div className="flex flex-col gap-1 pb-2">
+                <h2 className="text-sm font-semibold text-white">
+                  Deposits Sent to Your Wallets Only
+                </h2>
+                <p className="text-xs text-[#8E8E93]">
+                  Only payments made to your custom wallet addresses appear here. Normal site deposits stay in the Admin Page.
+                </p>
+              </div>
+
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#1E1E24]">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={ticketSearch}
+                    onChange={(e) => setTicketSearch(e.target.value)}
+                    placeholder="Search by payment ID, name, email, or coin..."
+                    className="w-full bg-[#0A0A0D] border border-[#22222A] focus:border-white rounded-xl pl-8 pr-3 py-2 text-xs text-white placeholder:text-[#52525B] focus:outline-none"
+                  />
+                </div>
+
+                <div className="inline-flex items-center bg-[#0A0A0D] p-1 rounded-xl border border-[#22222A] self-start md:self-auto">
+                  {(
+                    [
+                      { key: 'pending', label: 'Waiting' },
+                      { key: 'completed', label: 'Approved' },
+                      { key: 'rejected', label: 'Declined' },
+                      { key: 'all', label: 'All' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setTicketFilter(tab.key)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                        ticketFilter === tab.key
+                          ? 'bg-white text-[#0A0A0B]'
+                          : 'text-[#8E8E93] hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {ticketFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                    ticketFeedback.type === 'success'
+                      ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                      : 'bg-[#261414] border-[#5B2525] text-red-300'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{ticketFeedback.text}</span>
+                </div>
+              )}
+
+              {visibleTickets.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#71717A] border border-dashed border-[#222228] rounded-xl">
+                  No deposits sent to your wallets match this view.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {visibleTickets.map((ticket) => {
+                    const isBusy = busyTicketId === ticket.transactionId;
+                    const isDeclining = declineTargetId === ticket.transactionId;
+                    const delKey = `depositTickets:${ticket.transactionId}`;
+                    return (
+                      <div
+                        key={ticket.transactionId}
+                        className="bg-[#0C0C0F] border border-[#22222A] rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-white">
+                              {ticket.reference}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                ticket.status === 'completed'
+                                  ? 'bg-[#18261E] border border-[#234A31] text-[#4ADE80]'
+                                  : ticket.status === 'rejected'
+                                  ? 'bg-rose-500/10 border border-rose-500/30 text-rose-400'
+                                  : 'bg-amber-500/10 border border-amber-500/30 text-amber-300'
+                              }`}
+                            >
+                              {ticket.status === 'completed' ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : ticket.status === 'rejected' ? (
+                                <XCircle className="w-3 h-3" />
+                              ) : (
+                                <Clock className="w-3 h-3" />
+                              )}
+                              <span>
+                                {ticket.status === 'completed'
+                                  ? 'Approved & Paid'
+                                  : ticket.status === 'rejected'
+                                  ? 'Declined'
+                                  : 'Waiting'}
+                              </span>
+                            </span>
+                            <span className="text-[11px] font-semibold text-white bg-[#18181D] border border-[#282830] px-2 py-0.5 rounded-md">
+                              {ticket.cryptoCurrency} · {ticket.cryptoNetwork}
+                            </span>
+                          </div>
+
+                          <div className="text-left sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-1">
+                            <span className="text-base font-bold text-white tabular-nums">
+                              +${ticket.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
+                            </span>
+                            <span className="text-[10px] text-[#71717A] font-mono">
+                              {formatMadridDateTime(ticket.createdAt, { includeZone: true })}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-[#121216] border border-[#1E1E24] rounded-lg p-3">
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider text-[#71717A] block">
+                              Sent By
+                            </span>
+                            <span className="text-white font-medium block truncate">
+                              {ticket.userName || userById[ticket.userId]?.fullName || 'User'}
+                            </span>
+                            <span className="text-[11px] text-[#8E8E93] font-mono block truncate">
+                              {ticket.userEmail || userById[ticket.userId]?.email || ticket.userId}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider text-[#71717A] block">
+                              Sent To Your Wallet
+                            </span>
+                            <span className="text-[11px] text-[#D4D4D8] font-mono block truncate">
+                              {ticket.cryptoAddress || '—'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {ticket.txHash && (
+                          <div className="flex items-center justify-between gap-2 bg-[#121216] border border-[#1E1E24] rounded-lg px-3 py-2">
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[10px] uppercase tracking-wider text-[#71717A] block">
+                                Transaction ID / Proof
+                              </span>
+                              <span className="text-[11px] font-mono text-white truncate block">
+                                {ticket.txHash}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyTx(ticket.transactionId, ticket.txHash || '')}
+                              className="px-2.5 py-1 rounded-lg bg-[#1A1A20] hover:bg-[#24242D] border border-[#2C2C36] text-[11px] text-white inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              {copiedTxId === ticket.transactionId ? (
+                                <>
+                                  <Check className="w-3 h-3 text-[#4ADE80]" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="pt-1 flex flex-col gap-2">
+                          {ticket.status === 'pending' && isDeclining ? (
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="text"
+                                value={declineReason}
+                                onChange={(e) => setDeclineReason(e.target.value)}
+                                placeholder="Why are you declining? (optional)"
+                                className="flex-1 bg-[#0A0A0D] border border-[#2A2A34] focus:border-white rounded-lg px-3 py-1.5 text-xs text-white placeholder:text-[#52525B] focus:outline-none"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleDeclineTicket(ticket)}
+                                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                                >
+                                  {isBusy ? 'Declining...' : 'Yes, Decline'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setDeclineTargetId(null);
+                                    setDeclineReason('');
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-[#18181D] text-[#A1A1AA] hover:text-white text-xs font-medium cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              {confirmDeleteKey === delKey ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyDeleteKey === delKey}
+                                    onClick={() => handleConfirmDeleteRecord('depositTickets', ticket.transactionId)}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Yes, Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteKey(null)}
+                                    className="px-2 py-1 rounded-lg bg-[#18181D] text-[#A1A1AA] text-[11px] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(delKey)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-rose-500/15 border border-[#24242C] text-[11px] text-[#71717A] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+
+                              {ticket.status === 'pending' && (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setDeclineTargetId(ticket.transactionId);
+                                      setDeclineReason('');
+                                    }}
+                                    className="px-3.5 py-1.5 rounded-lg bg-[#18181D] hover:bg-rose-500/15 border border-[#2A2A34] hover:border-rose-500/40 text-xs font-semibold text-[#D4D4D8] hover:text-rose-300 transition cursor-pointer disabled:opacity-50"
+                                  >
+                                    Decline
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleApproveTicket(ticket)}
+                                    className="px-4 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold transition cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>{isBusy ? 'Adding Funds...' : 'Approve & Add Funds'}</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 3: USERS, ADMINS & RECENT ADMIN ACTIVITY                      */}
+        {/* ================================================================= */}
+        {directoryTab === 'users' && (
+          <div className="space-y-6">
+            <section className="bg-[#121215] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#1E1E24]">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Manage Users &amp; Admins ({users.length})
+                  </h2>
+                  <p className="text-xs text-[#8E8E93] mt-0.5">
+                    Make or remove admins, pause accounts, or add and remove money quietly without creating any history logs.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="Search by name or email..."
+                      className="bg-[#0A0A0D] border border-[#22222A] focus:border-white rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-[#52525B] focus:outline-none"
+                    />
+                  </div>
+                  <div className="inline-flex bg-[#0A0A0D] p-1 rounded-xl border border-[#22222A]">
+                    {(
+                      [
+                        { key: 'all', label: 'All' },
+                        { key: 'admins', label: 'Admins' },
+                        { key: 'suspended', label: 'Paused' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.key}
+                        type="button"
+                        onClick={() => setUserRoleFilter(f.key)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                          userRoleFilter === f.key ? 'bg-white text-black' : 'text-[#8E8E93] hover:text-white'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {userActionFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-center gap-2 ${
+                    userActionFeedback.type === 'success'
+                      ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                      : 'bg-[#261414] border-[#5B2525] text-red-300'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{userActionFeedback.text}</span>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                {visibleUsers.map((u) => {
+                  const isUsrAdmin = Boolean(u.isAdmin || u.isadmin || u.role === 'admin');
+                  const isSuspended = u.accountStatus === 'suspended';
+                  const uw = walletsMap[u.uid];
+                  const isBusy = busyUserId === u.uid;
+                  const isBalOpen = balanceTargetUid === u.uid;
+
+                  return (
+                    <div
+                      key={u.uid}
+                      className="bg-[#0C0C0F] border border-[#22222A] rounded-xl p-4 space-y-3"
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-white">
+                              {u.fullName || 'User'}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                isUsrAdmin
+                                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                                  : 'bg-[#18181D] border-[#282832] text-[#A1A1AA]'
+                              }`}
+                            >
+                              {isUsrAdmin ? 'ADMIN' : 'USER'}
+                            </span>
+                            {isSuspended && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300">
+                                PAUSED
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono text-[#8E8E93] truncate mt-0.5">
+                            {u.email}
+                          </div>
+                          <div className="text-[11px] font-mono text-[#D4D4D8] mt-1 flex flex-wrap gap-3">
+                            <span>Available: ${(uw?.availableBalance ?? 0).toLocaleString()}</span>
+                            <span>Locked: ${(uw?.reservedBalance ?? 0).toLocaleString()}</span>
+                            <span>Total Deposited: ${(uw?.totalDeposited ?? 0).toLocaleString()}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleUserAdmin(u)}
+                            className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                              isUsrAdmin
+                                ? 'bg-[#18181D] border-[#2C2C36] text-amber-300 hover:bg-[#22222A]'
+                                : 'bg-[#121D28] border-sky-500/30 text-sky-300 hover:bg-sky-500/20'
+                            }`}
+                          >
+                            {isUsrAdmin ? <UserX className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
+                            <span>{isUsrAdmin ? 'Remove Admin' : 'Make Admin'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleToggleUserSuspend(u)}
+                            className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                              isSuspended
+                                ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                                : 'bg-[#18181D] border-[#2C2C36] text-rose-300 hover:bg-rose-500/15'
+                            }`}
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>{isSuspended ? 'Unpause' : 'Pause Account'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setBalanceTargetUid(isBalOpen ? null : u.uid);
+                              setBalanceAmount('');
+                              setBalanceNote('');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#22222A] border border-[#2C2C36] text-[11px] font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <DollarSign className="w-3.5 h-3.5 text-[#4ADE80]" />
+                            <span>Edit Balance</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {isBalOpen && (
+                        <div className="pt-3 border-t border-[#1D1D23] grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end">
+                          <div>
+                            <label className="text-[10px] text-[#71717A] block mb-1">What to Do</label>
+                            <select
+                              value={balanceMode}
+                              onChange={(e) => setBalanceMode(e.target.value as 'credit' | 'debit')}
+                              className="w-full bg-[#09090B] border border-[#26262E] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            >
+                              <option value="credit">Add Money (+)</option>
+                              <option value="debit">Take Out (-)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[#71717A] block mb-1">Which Balance</label>
+                            <select
+                              value={balanceField}
+                              onChange={(e) =>
+                                setBalanceField(e.target.value as 'availableBalance' | 'reservedBalance')
+                              }
+                              className="w-full bg-[#09090B] border border-[#26262E] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            >
+                              <option value="availableBalance">Available</option>
+                              <option value="reservedBalance">Locked</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[#71717A] block mb-1">Amount ($)</label>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              value={balanceAmount}
+                              onChange={(e) => setBalanceAmount(e.target.value)}
+                              placeholder="100.00"
+                              className="w-full bg-[#09090B] border border-[#26262E] rounded-lg px-2.5 py-1.5 text-xs font-mono text-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="text-[10px] text-[#71717A] block mb-1">Message to User (Optional)</label>
+                            <input
+                              type="text"
+                              value={balanceNote}
+                              onChange={(e) => setBalanceNote(e.target.value)}
+                              placeholder="Only sent if Send Alert is checked"
+                              className="w-full bg-[#09090B] border border-[#26262E] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                          <div className="flex items-center justify-between sm:justify-end gap-2">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] text-[#A1A1AA] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={balanceNotify}
+                                onChange={(e) => setBalanceNotify(e.target.checked)}
+                              />
+                              <span>Send Alert</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleExecuteSilentBalance(u)}
+                              className="px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Recent Admin Activity */}
+            <section className="bg-[#121215] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1E1E24]">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Recent Admin Activity
+                  </h2>
+                  <p className="text-xs text-[#8E8E93] mt-0.5">
+                    See what admins and users are doing on the site right now.
+                  </p>
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Search activity..."
+                    className="bg-[#0A0A0D] border border-[#22222A] focus:border-white rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-[#52525B] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+                {visibleAuditLogs.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-[#71717A]">No recent activity yet.</div>
+                ) : (
+                  visibleAuditLogs.slice(0, 60).map((log) => {
+                    const actor = userById[log.actorId];
+                    const delKey = `auditLogs:${log.logId}`;
+                    return (
+                      <div
+                        key={log.logId}
+                        className="bg-[#0C0C0F] border border-[#1E1E24] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-white">{log.action}</span>
+                            <span className="text-[10px] font-mono text-[#8E8E93]">
+                              by {actor ? `${actor.fullName} (${actor.email})` : log.actorId}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-[#71717A] truncate">
+                            Item: {log.targetId} · {log.metadata}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[10px] font-mono text-[#71717A]">
+                            {formatMadridDateTime(log.timestamp)}
+                          </span>
+                          {confirmDeleteKey === delKey ? (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmDeleteRecord('auditLogs', log.logId)}
+                              className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteKey(delKey)}
+                              className="p-1 rounded hover:bg-rose-500/15 text-[#71717A] hover:text-rose-400 cursor-pointer"
+                              title="Delete entry"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};
+

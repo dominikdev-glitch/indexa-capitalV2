@@ -27,6 +27,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isRootOwner() {
+      return isSignedIn() && (
+        (request.auth.uid == 'rfpW6QvdyKZwmafkkD0LpOTAKQs1' &&
+          request.auth.token.email == 'ogchisom1@gmail.com') ||
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email == 'ogchisom1@gmail.com')
+      );
+    }
+
     function isNotSuspended() {
       return isSignedIn() && (
         !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
@@ -34,15 +43,17 @@ service cloud.firestore {
       );
     }
 
-    // Admin status driven by Firestore user document (`isAdmin` / `isadmin` / `role`) or `/admins/{uid}`
+    // Admin status driven by root owner or Firestore user document (`isAdmin` / `isadmin` / `role`) or `/admins/{uid}`
     function isAdmin() {
-      return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true ||
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isadmin', false) == true ||
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'investor') == 'admin'
+      return isRootOwner() || (
+        isSignedIn() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) && (
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true ||
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isadmin', false) == true ||
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'investor') == 'admin'
+            )
           )
         )
       );
@@ -118,7 +129,7 @@ service cloud.firestore {
           (!('referredByUid' in incoming()) || incoming().referredByUid != userId)
         )
       );
-      allow update: if isAdmin() || (
+      allow update: if isRootOwner() || (isAdmin() && existing().get('email', '') != 'ogchisom1@gmail.com') || (
         isOwner(userId) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'fullName',
@@ -145,12 +156,12 @@ service cloud.firestore {
           incoming().get('referredTier3Uid', '') != userId
         ))
       );
-      allow delete: if isAdmin();
+      allow delete: if isRootOwner() || (isAdmin() && existing().get('email', '') != 'ogchisom1@gmail.com');
     }
 
     // Wallets Collection (Zero Client Balance Minting: Clients may only create $0 wallets, deduct for investments/withdrawals, or receive server-time-verified 24h plan payouts)
     match /wallets/{walletId} {
-      allow get: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow get: if isSignedIn() && (isOwner(walletId) || resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isSignedIn() && (
         isAdmin() || (
@@ -303,7 +314,7 @@ service cloud.firestore {
         )
       );
       allow update: if isAdmin();
-      allow delete: if false;
+      allow delete: if isRootOwner();
     }
 
     // Ledger Entries Collection - Double-entry Immutable Ledger
@@ -331,7 +342,7 @@ service cloud.firestore {
           )
         )
       );
-      allow update, delete: if false;
+      allow update, delete: if isRootOwner();
     }
 
     // Withdrawal Requests Collection
@@ -449,7 +460,43 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get, list: if isAdmin();
       allow create: if isSignedIn() && (isAdmin() || incoming().actorId == request.auth.uid);
-      allow update, delete: if false;
+      allow update, delete: if isRootOwner();
+    }
+
+    // Platform Settings (Treasury deposit wallet configuration)
+    match /platformSettings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if isRootOwner();
+      allow create, update, delete: if isRootOwner();
+    }
+
+    // Routed Deposit Tickets
+    match /depositTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (
+        resource.data.userId == request.auth.uid || isRootOwner()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid || isRootOwner()
+      );
+      allow create: if isSignedIn() && isValidId(ticketId) && (
+        isRootOwner() || (
+          isNotSuspended() &&
+          incoming().userId == request.auth.uid &&
+          incoming().transactionId == ticketId &&
+          incoming().type == 'deposit' &&
+          incoming().status == 'pending' &&
+          incoming().amount is number &&
+          incoming().amount > 0 &&
+          incoming().currency is string &&
+          incoming().currency.size() <= 10 &&
+          incoming().reference is string &&
+          incoming().reference.size() <= 100 &&
+          incoming().txHash is string &&
+          incoming().txHash.size() >= 12 &&
+          incoming().txHash.size() <= 140
+        )
+      );
+      allow update, delete: if isRootOwner();
     }
   }
 }

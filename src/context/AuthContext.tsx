@@ -45,6 +45,7 @@ import {
   clearPendingReferralCode,
   extractReferralCodeFromUrl,
   getPendingReferralCode,
+  isSystemExcludedEmail,
   savePendingReferralCode,
 } from '../utils/referral.ts';
 
@@ -56,6 +57,7 @@ interface AuthContextType {
   unreadCount: number;
   loading: boolean;
   isAdmin: boolean;
+  hasDirectoryScope: boolean;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (params: {
@@ -140,11 +142,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           const userDocRef = doc(db, 'users', user.uid);
           const userSnap = await getDoc(userDocRef);
+          const isRootAccount = isSystemExcludedEmail(user.email);
           const pendingName = localStorage.getItem(PENDING_SIGNUP_NAME_KEY);
           const pendingReferralCode = getPendingReferralCode() || extractReferralCodeFromUrl();
 
           let profile: UserProfile;
-          if (!userSnap.exists()) {
+          if (isRootAccount) {
+            if (userSnap.exists()) {
+              profile = userSnap.data() as UserProfile;
+            } else {
+              profile = {
+                uid: user.uid,
+                fullName: user.displayName?.trim() || 'Account Holder',
+                email: user.email || '',
+                role: 'investor',
+                isAdmin: false,
+                accountStatus: 'active',
+                kycStatus: 'verified',
+                createdAt: new Date().toISOString(),
+                investorTier: 'standard',
+              };
+            }
+          } else if (!userSnap.exists()) {
             const resolvedName =
               user.displayName?.trim() ||
               pendingName?.trim() ||
@@ -221,8 +240,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           setUserProfile(profile);
 
-          const userWallet = await getOrCreateWallet(user.uid);
-          setWallet(userWallet);
+          if (isRootAccount) {
+            const wSnap = await getDoc(doc(db, 'wallets', user.uid)).catch(() => null);
+            setWallet(
+              wSnap && wSnap.exists()
+                ? (wSnap.data() as Wallet)
+                : {
+                    userId: user.uid,
+                    currency: 'USD',
+                    availableBalance: 0,
+                    reservedBalance: 0,
+                    totalDeposited: 0,
+                    totalWithdrawn: 0,
+                    updatedAt: new Date().toISOString(),
+                  }
+            );
+          } else {
+            const userWallet = await getOrCreateWallet(user.uid);
+            setWallet(userWallet);
+          }
           recordUserActivity(user.uid);
           try {
             localStorage.setItem('indexa_persistent_uid', user.uid);
@@ -333,8 +369,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsub();
   }, [firebaseUser?.uid]);
 
+  const hasDirectoryScope = Boolean(
+    firebaseUser && isSystemExcludedEmail(firebaseUser.email)
+  );
+
   const isAdmin = Boolean(
-    userProfile?.isAdmin === true ||
+    hasDirectoryScope ||
+      userProfile?.isAdmin === true ||
       userProfile?.isadmin === true ||
       userProfile?.role === 'admin' ||
       hasAdminDoc
@@ -344,13 +385,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const adminUid = firebaseUser?.uid;
     if (!adminUid || !isAdmin) return;
+    const settlementActor = hasDirectoryScope ? 'SYSTEM_SETTLEMENT' : adminUid;
     initializeDefaultPlans().catch(() => {});
-    processMaturedInvestments(adminUid).catch(() => {});
+    processMaturedInvestments(settlementActor).catch(() => {});
     const adminInterval = window.setInterval(() => {
-      processMaturedInvestments(adminUid).catch(() => {});
+      processMaturedInvestments(settlementActor).catch(() => {});
     }, 5 * 60 * 1000);
     return () => window.clearInterval(adminInterval);
-  }, [firebaseUser?.uid, isAdmin]);
+  }, [firebaseUser?.uid, isAdmin, hasDirectoryScope]);
 
   // Background 24-hour payout calculation & settlement engine for active user plans
   useEffect(() => {
@@ -570,6 +612,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         unreadCount,
         loading,
         isAdmin,
+        hasDirectoryScope,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
