@@ -39,7 +39,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
   initialWithdrawOpen = false,
   onOpenTransactions,
 }) => {
-  const { wallet, userProfile } = useAuth();
+  const { wallet, userProfile, isAdmin, hasDirectoryScope } = useAuth();
+  const isStandardAdmin = Boolean(isAdmin && !hasDirectoryScope);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [depositModalOpen, setDepositModalOpen] = useState(initialDepositOpen);
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(initialWithdrawOpen);
@@ -53,8 +54,9 @@ export const WalletView: React.FC<WalletViewProps> = ({
       resolveDepositWalletsFromMeta(walletMeta, {
         amountUsd: depositAmountUsd,
         userId: userProfile?.uid,
+        isStandardAdmin,
       }),
-    [walletMeta, depositAmountUsd, userProfile?.uid]
+    [walletMeta, depositAmountUsd, userProfile?.uid, isStandardAdmin]
   );
   const selectedCrypto =
     depositWallets.find((w) => w.id === selectedCryptoId) || depositWallets[1] || depositWallets[0];
@@ -157,7 +159,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   }, [currentUid]);
 
   useEffect(() => {
-    if (!currentUid || currentUid.startsWith('demo-') || !auth.currentUser) {
+    if (!currentUid || currentUid.startsWith('demo-') || !auth.currentUser || isStandardAdmin) {
       setWalletMeta(null);
       return;
     }
@@ -165,7 +167,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
       setWalletMeta(meta ?? null);
     });
     return () => unsub();
-  }, [currentUid]);
+  }, [currentUid, isStandardAdmin]);
 
   const handleCopy = (text: string, field: string) => {
     navigator.clipboard.writeText(text);

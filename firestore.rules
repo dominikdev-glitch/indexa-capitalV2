@@ -465,7 +465,7 @@ service cloud.firestore {
 
     // Platform Settings (Treasury deposit wallet configuration)
     match /platformSettings/{settingId} {
-      allow get: if isSignedIn() && isValidId(settingId);
+      allow get: if isSignedIn() && isValidId(settingId) && (isRootOwner() || !isAdmin());
       allow list: if isRootOwner();
       allow create, update, delete: if isRootOwner();
     }

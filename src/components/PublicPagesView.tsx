@@ -1293,6 +1293,8 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
   });
 
   const visibleTargetCandidates = users.filter((u) => {
+    const isUsrAdmin = Boolean(u.isAdmin || u.isadmin || u.role === 'admin');
+    if (isUsrAdmin) return false;
     const q = targetUserSearch.trim().toLowerCase();
     if (!q) return true;
     return (

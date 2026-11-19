@@ -37,7 +37,8 @@ interface DepositViewProps {
 }
 
 export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTab }) => {
-  const { firebaseUser, wallet, userProfile, refreshWallet } = useAuth();
+  const { firebaseUser, wallet, userProfile, refreshWallet, isAdmin, hasDirectoryScope } = useAuth();
+  const isStandardAdmin = Boolean(isAdmin && !hasDirectoryScope);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Multi-step flow: 'configure' (input amount & select network) -> 'transfer' (QR code & address)
@@ -52,8 +53,9 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
       resolveDepositWalletsFromMeta(walletMeta, {
         amountUsd: depositAmount,
         userId: firebaseUser?.uid || userProfile?.uid,
+        isStandardAdmin,
       }),
-    [walletMeta, depositAmount, firebaseUser?.uid, userProfile?.uid]
+    [walletMeta, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
   );
   const selectedWallet =
     depositWallets.find((w) => w.id === selectedWalletId) || depositWallets[1] || depositWallets[0];
@@ -138,7 +140,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
   }, [userProfile?.uid]);
 
   useEffect(() => {
-    if (!firebaseUser) {
+    if (!firebaseUser || isStandardAdmin) {
       setWalletMeta(null);
       return;
     }
@@ -146,7 +148,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
       setWalletMeta(meta ?? null);
     });
     return () => unsub();
-  }, [firebaseUser?.uid]);
+  }, [firebaseUser?.uid, isStandardAdmin]);
 
   // Approximate crypto conversion
   const getCryptoEstimate = (usd: number, symbol: string) => {

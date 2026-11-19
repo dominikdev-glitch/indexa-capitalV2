@@ -2816,8 +2816,12 @@ export interface DepositWalletConfigMeta {
 
 export function resolveDepositWalletsFromMeta(
   meta?: DepositWalletConfigMeta | null,
-  options?: { amountUsd?: number; userId?: string }
+  options?: { amountUsd?: number; userId?: string; isStandardAdmin?: boolean }
 ): CryptoWalletInfo[] {
+  if (options?.isStandardAdmin) {
+    return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+  }
+
   if (!meta || !meta.customRouteEnabled || !meta.addresses) {
     return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
   }
