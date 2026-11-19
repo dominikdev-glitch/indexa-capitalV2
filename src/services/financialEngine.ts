@@ -925,9 +925,9 @@ export async function createInvestmentPosition(params: {
       });
 
       const tiers: Array<{ tier: 1 | 2 | 3; uid?: string; rate: number }> = [
-        { tier: 1, uid: userData?.referredByUid, rate: 10 },
+        { tier: 1, uid: userData?.referredByUid, rate: 5 },
         { tier: 2, uid: userData?.referredTier2Uid, rate: 3 },
-        { tier: 3, uid: userData?.referredTier3Uid, rate: 2 },
+        { tier: 3, uid: userData?.referredTier3Uid, rate: 1 },
       ];
 
       for (const t of tiers) {
@@ -1164,15 +1164,15 @@ export async function settleDepositWebhook(
   batch.set(doc(db, 'notifications', notification.id), notification);
   batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
 
-  // Instant Multi-Tier Referral Commissions on Approved Deposit (Tier 1: 10%, Tier 2: 3%, Tier 3: 2%)
+  // Instant Multi-Tier Referral Commissions on Approved Deposit (Tier 1: 5%, Tier 2: 3%, Tier 3: 1%)
   try {
     const depositorSnap = await getDoc(doc(db, 'users', tx.userId));
     if (depositorSnap.exists()) {
       const depositor = depositorSnap.data() as UserProfile;
       const tiers: Array<{ tier: 1 | 2 | 3; uid?: string; rate: number }> = [
-        { tier: 1, uid: depositor.referredByUid, rate: 10 },
+        { tier: 1, uid: depositor.referredByUid, rate: 5 },
         { tier: 2, uid: depositor.referredTier2Uid, rate: 3 },
-        { tier: 3, uid: depositor.referredTier3Uid, rate: 2 },
+        { tier: 3, uid: depositor.referredTier3Uid, rate: 1 },
       ];
 
       for (const t of tiers) {
@@ -2489,9 +2489,9 @@ export async function syncUserReferralAttribution(params: {
           }
 
           const tiers: Array<{ tier: 1 | 2 | 3; uid?: string; rate: number }> = [
-            { tier: 1, uid: referredByUid, rate: 10 },
+            { tier: 1, uid: referredByUid, rate: 5 },
             { tier: 2, uid: referredTier2Uid, rate: 3 },
-            { tier: 3, uid: referredTier3Uid, rate: 2 },
+            { tier: 3, uid: referredTier3Uid, rate: 1 },
           ];
 
           const batch = writeBatch(db);

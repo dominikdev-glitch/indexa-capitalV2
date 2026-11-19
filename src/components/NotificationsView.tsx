@@ -10,6 +10,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
+import { formatMadridTime } from '../utils/serverTime.ts';
 
 export const NotificationsView: React.FC = () => {
   const { notifications, unreadCount, markNotificationAsRead } = useAuth();
@@ -140,7 +141,7 @@ export const NotificationsView: React.FC = () => {
                       <h4 className="text-xs font-semibold text-white truncate">{item.title}</h4>
                       <span className="text-[10px] text-[#71717A] shrink-0 flex items-center gap-1">
                         <Clock className="w-2.5 h-2.5" />
-                        {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {formatMadridTime(item.createdAt)}
                       </span>
                     </div>
                     <p className="text-xs text-[#A1A1AA] leading-relaxed">

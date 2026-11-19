@@ -9,6 +9,7 @@ import {
   Users,
   Calculator,
   Check,
+  MapPin,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
@@ -19,6 +20,7 @@ import {
 import heroArchitectureImg from '../assets/images/hero_wealth_architecture_1794781556274.jpg';
 import custodyHardwareImg from '../assets/images/custody_hardware_vault_1794781556232.jpg';
 import treasuryDeskImg from '../assets/images/treasury_ledger_desk_1794781557290.jpg';
+import { useMadridServerClock } from '../utils/serverTime.ts';
 
 interface LandingViewProps {
   onEnterApp: () => void;
@@ -35,6 +37,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
 }) => {
   const { firebaseUser } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const madridClock = useMadridServerClock();
 
   // Interactive Yield Calculator State
   const [selectedPlanId, setSelectedPlanId] = useState<string>(DEFAULT_PLANS[0].planId);
@@ -284,23 +287,32 @@ export const LandingView: React.FC<LandingViewProps> = ({
               <div className="relative w-full min-h-[260px] sm:min-h-[340px] lg:h-full rounded-2xl overflow-hidden border border-[#222228] bg-[#111114] shadow-2xl">
                 <img
                   src={heroArchitectureImg}
-                  alt="Indexa Capital private digital wealth office overlooking Zurich at twilight"
+                  alt="Indexa Capital headquarters digital wealth office in Madrid"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-center"
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0B]/90 via-[#0A0A0B]/20 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0B]/95 via-[#0A0A0B]/25 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                   <div>
                     <p className="text-[11px] font-medium text-[#A1A1AA]">
-                      Treasury Settlement Desk
+                      Treasury Settlement Desk · Madrid HQ
                     </p>
                     <p className="text-sm sm:text-base font-semibold text-white mt-0.5">
                       Automated 24-Hour Cycle Accounting
                     </p>
+                    <p className="text-[11px] text-[#A1A1AA] mt-1 inline-flex items-center gap-1.5">
+                      <MapPin className="w-3 h-3 text-[#4ADE80] shrink-0" />
+                      <span>Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
+                    </p>
                   </div>
-                  <span className="text-xs font-mono tabular-nums text-[#4ADE80]">
-                    5.00% Daily · Multi-Chain
-                  </span>
+                  <div className="text-left sm:text-right shrink-0">
+                    <span className="text-xs font-mono tabular-nums text-[#4ADE80] block">
+                      5.00% Daily · Multi-Chain
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-[#A1A1AA] block mt-0.5">
+                      Server Time: {madridClock.time} {madridClock.zoneAbbr}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -334,7 +346,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
             </div>
             <div>
               <p className="text-2xl sm:text-3xl font-bold text-[#4ADE80] font-mono tabular-nums">
-                10% / 3% / 2%
+                5% / 3% / 1%
               </p>
               <p className="text-xs text-[#8E8E93] mt-1">
                 Multi-tier referral &amp; partner commissions
@@ -648,12 +660,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 3-Tier Referral Commissions Paid on Approved Allocations.
               </h2>
               <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                Grow your partner network with your dedicated referral link. Earn 10% on direct Tier 1 invites, 3% on Tier 2 partners, and 2% on Tier 3 volume directly inside your portfolio ledger.
+                Grow your partner network with your dedicated referral link. Earn 5% on direct Tier 1 invites, 3% on Tier 2 partners, and 1% on Tier 3 volume directly inside your portfolio ledger.
               </p>
 
               <div className="grid grid-cols-3 gap-4 pt-2 border-t border-[#1E1E24]">
                 <div>
-                  <p className="text-2xl font-bold text-[#4ADE80] font-mono tabular-nums">10%</p>
+                  <p className="text-2xl font-bold text-[#4ADE80] font-mono tabular-nums">5%</p>
                   <p className="text-xs text-[#8E8E93] mt-0.5">Tier 1 Direct</p>
                 </div>
                 <div>
@@ -661,7 +673,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   <p className="text-xs text-[#8E8E93] mt-0.5">Tier 2 Network</p>
                 </div>
                 <div>
-                  <p className="text-2xl font-bold text-white font-mono tabular-nums">2%</p>
+                  <p className="text-2xl font-bold text-white font-mono tabular-nums">1%</p>
                   <p className="text-xs text-[#8E8E93] mt-0.5">Tier 3 Extended</p>
                 </div>
               </div>
@@ -735,10 +747,21 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
       {/* QUIET INSTITUTIONAL FOOTER */}
       <footer className="bg-[#070709] py-8 px-4 sm:px-6 lg:px-8 text-xs text-[#71717A] pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <span className="whitespace-nowrap">
-            © 2026 Indexa Capital · indexacapitaltrades.com
-          </span>
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-between gap-4">
+          <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-center sm:text-left">
+            <span className="whitespace-nowrap">
+              © 2026 Indexa Capital · indexacapitaltrades.com
+            </span>
+            <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
+            <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
+              <MapPin className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
+              <span>Headquarters: Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
+            </span>
+            <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
+            <span className="font-mono tabular-nums text-[#8E8E93]">
+              Madrid Time: {madridClock.shortTime} {madridClock.zoneAbbr}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center justify-center gap-5">
             <button
               type="button"

@@ -3,6 +3,7 @@ import { Search, X, Copy, Check } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { Transaction } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
+import { formatMadridDateTime } from '../../utils/serverTime.ts';
 
 interface AdminDepositsPageProps {
   data: AdminSharedData;
@@ -182,7 +183,7 @@ export const AdminDepositsPage: React.FC<AdminDepositsPageProps> = ({
                       <td className="py-3 px-3 font-mono font-semibold text-white whitespace-nowrap">
                         {tx.reference}
                         <span className="block text-[10px] font-normal text-[#71717A]">
-                          {new Date(tx.createdAt).toLocaleString()}
+                          {formatMadridDateTime(tx.createdAt, { includeZone: true })}
                         </span>
                       </td>
                       <td className="py-3 px-3">

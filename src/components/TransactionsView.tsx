@@ -14,6 +14,7 @@ import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { Transaction } from '../types/index.ts';
+import { formatMadridDateTime } from '../utils/serverTime.ts';
 
 export const TransactionsView: React.FC = () => {
   const { userProfile } = useAuth();
@@ -82,15 +83,15 @@ export const TransactionsView: React.FC = () => {
   };
 
   const formatDate = (dateStr?: string) => {
-    if (!dateStr) return 'Nov 8, 2026, 10:37 PM';
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-US', {
+    if (!dateStr) return '—';
+    return formatMadridDateTime(dateStr, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
       hour12: true,
+      includeZone: true,
     });
   };
 

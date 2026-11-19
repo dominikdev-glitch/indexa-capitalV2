@@ -3,6 +3,7 @@ import { Search, X, Copy, Check } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { WithdrawalRequest } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
+import { formatMadridDateTime } from '../../utils/serverTime.ts';
 
 interface AdminWithdrawalsPageProps {
   data: AdminSharedData;
@@ -177,7 +178,7 @@ export const AdminWithdrawalsPage: React.FC<AdminWithdrawalsPageProps> = ({
                     <td className="py-3 px-3 font-mono font-semibold text-white whitespace-nowrap">
                       {wd.requestId}
                       <span className="block text-[10px] font-normal text-[#71717A]">
-                        {new Date(wd.requestedAt).toLocaleString()}
+                        {formatMadridDateTime(wd.requestedAt, { includeZone: true })}
                       </span>
                     </td>
                     <td className="py-3 px-3">

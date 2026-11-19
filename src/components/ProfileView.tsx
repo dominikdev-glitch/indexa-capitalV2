@@ -21,6 +21,7 @@ import { UserAvatar, getAvatarById } from './AvatarIcons.tsx';
 import { buildReferralLink, getUserReferralCode } from '../utils/referral.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { formatMadridDate } from '../utils/serverTime.ts';
 
 interface ProfileViewProps {
   onOpenSecurity: () => void;
@@ -48,7 +49,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
   const totalWithdrawn = wallet?.totalWithdrawn ?? 0;
 
   const joinDate = userProfile?.createdAt
-    ? new Date(userProfile.createdAt).toLocaleDateString('en-US', {
+    ? formatMadridDate(userProfile.createdAt, {
         month: 'long',
         day: 'numeric',
         year: 'numeric',
@@ -171,11 +172,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
                 Invite Friends &amp; Earn
               </h3>
               <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
-                10% Bonus
+                5% Bonus
               </span>
             </div>
             <p className="text-xs text-[#8E8E93]">
-              Earn a 10% bonus when people you invite deposit money and start a plan.
+              Earn a 5% bonus when people you invite deposit money and start a plan.
             </p>
           </div>
 
@@ -204,7 +205,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onOpenSecurity, setAct
               triggerHurrayEffect({
                 badge: 'Link Ready',
                 title: 'Invite Link Copied!',
-                subtitle: 'Share your link with friends to earn a 10% referral bonus.',
+                subtitle: 'Share your link with friends to earn a 5% referral bonus.',
                 intensity: 'subtle',
               });
               setCopiedRefLink(true);

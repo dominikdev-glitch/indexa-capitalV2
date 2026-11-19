@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { CheckCircle2, X } from 'lucide-react';
 import { CelebrationPayload, subscribeCelebrations } from '../utils/celebration.ts';
 import { Hurray3DCanvas, CelebrationIntensity } from './Hurray3DCanvas.tsx';
 
@@ -49,8 +49,8 @@ export const CelebrationToast: React.FC = () => {
       {activeToast && (
         <div className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] max-w-md pointer-events-none">
           <div className="pointer-events-auto bg-[#0D120F]/95 border border-[#2C5B3C] rounded-2xl p-3.5 shadow-2xl shadow-black/70 flex items-start gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#4ADE80]/25 to-amber-400/20 border border-[#4ADE80]/40 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4.5 h-4.5 text-[#4ADE80]" />
+            <div className="w-9 h-9 rounded-xl bg-[#4ADE80]/15 border border-[#4ADE80]/35 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4.5 h-4.5 text-[#4ADE80]" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2">

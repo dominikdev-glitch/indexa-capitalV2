@@ -18,6 +18,7 @@ import { buildReferralLink, getUserReferralCode } from '../utils/referral.ts';
 import { bindManualReferralCode, roundCurrency } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
+import { formatMadridDate } from '../utils/serverTime.ts';
 
 interface ReferralViewProps {
   setActiveTab?: (tab: string) => void;
@@ -124,7 +125,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
     triggerHurrayEffect({
       badge: 'Partner Link Ready',
       title: 'Referral Link Copied!',
-      subtitle: 'Share this link to earn 10% Tier-1, 3% Tier-2, and 2% Tier-3 partner commissions.',
+      subtitle: 'Share this link to earn 5% Tier-1, 3% Tier-2, and 1% Tier-3 partner commissions.',
       intensity: 'subtle',
     });
     setTimeout(() => setCopiedLink(false), 2000);
@@ -197,11 +198,11 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
                 Referral &amp; Partnership
               </h1>
               <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
-                10% Direct Commission
+                5% Direct Commission
               </span>
             </div>
             <p className="text-xs text-[#8E8E93] max-w-xl">
-              Invite colleagues and investors to Indexa Capital. Earn instant 10% commission on every approved deposit and contract activation made through your referral link.
+              Invite colleagues and investors to Indexa Capital. Earn instant 5% commission on every approved deposit and contract activation made through your referral link.
             </p>
           </div>
 
@@ -412,7 +413,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
             ${stats.totalNetworkVolume.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
           <span className="text-[10px] text-[#4ADE80] mt-0.5 block">
-            10% / 3% / 2% Tiered Yield
+            5% / 3% / 1% Tiered Yield
           </span>
         </div>
       </div>
@@ -429,7 +430,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-white">Tier 1: Direct Referrals</span>
                 <span className="text-[10px] bg-[#18261E] border border-[#234A31] text-[#4ADE80] font-semibold px-2 py-0.5 rounded-full">
-                  10.00%
+                  5.00%
                 </span>
               </div>
               <p className="text-[11px] text-[#8E8E93]">
@@ -457,7 +458,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-white">Tier 3: Syndicate Bonus</span>
                 <span className="text-[10px] bg-[#221D17] border border-[#3E2F20] text-amber-300 font-semibold px-2 py-0.5 rounded-full">
-                  2.00%
+                  1.00%
                 </span>
               </div>
               <p className="text-[11px] text-[#8E8E93]">
@@ -481,9 +482,9 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
           <div className="inline-flex items-center bg-[#101012] border border-[#242428] rounded-xl p-1 self-start">
             {([
               { id: 'all', label: 'All Tiers' },
-              { id: 1, label: 'Tier 1 (10%)' },
+              { id: 1, label: 'Tier 1 (5%)' },
               { id: 2, label: 'Tier 2 (3%)' },
-              { id: 3, label: 'Tier 3 (2%)' },
+              { id: 3, label: 'Tier 3 (1%)' },
             ] as const).map((t) => (
               <button
                 key={String(t.id)}
@@ -523,7 +524,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
                         {tierFilter === 'all' ? 'No referred partners yet' : `No Tier ${tierFilter} partners yet`}
                       </span>
                       <span className="text-[11px] text-[#71717A] max-w-sm">
-                        Copy your partner link or QR code above and share it with investors to earn 10% Tier-1, 3% Tier-2, and 2% Tier-3 commissions.
+                        Copy your partner link or QR code above and share it with investors to earn 5% Tier-1, 3% Tier-2, and 1% Tier-3 commissions.
                       </span>
                     </div>
                   </td>
@@ -570,11 +571,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
                         </span>
                       </td>
                       <td className="py-3 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
-                        {new Date(r.createdAt).toLocaleDateString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
+                        {formatMadridDate(r.createdAt)}
                       </td>
                     </tr>
                   );
@@ -636,11 +633,7 @@ export const ReferralView: React.FC<ReferralViewProps> = () => {
                       )}
                     </td>
                     <td className="py-2.5 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
-                      {new Date(c.createdAt).toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                        year: 'numeric',
-                      })}
+                      {formatMadridDate(c.createdAt)}
                     </td>
                   </tr>
                 ))}

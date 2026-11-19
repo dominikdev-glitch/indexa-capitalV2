@@ -3,6 +3,7 @@ import { Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar } from './AvatarIcons.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { useMadridServerClock } from '../utils/serverTime.ts';
 
 interface NavbarProps {
   onOpenDeposit: () => void;
@@ -19,14 +20,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleNotifications,
 }) => {
   const { unreadCount, userProfile } = useAuth();
+  const madridClock = useMadridServerClock();
 
   return (
     <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
-      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between">
+      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
         {/* Left: Brand Logo */}
         <div
           onClick={() => setActiveTab('dashboard')}
-          className="flex items-center gap-2 cursor-pointer select-none active:opacity-80 transition"
+          className="flex items-center gap-2 cursor-pointer select-none active:opacity-80 transition shrink-0"
         >
           <img
             src="/logo.jpeg"
@@ -35,8 +37,16 @@ export const Navbar: React.FC<NavbarProps> = ({
           />
         </div>
 
+        {/* Center: Live Madrid Server Time */}
+        <div className="hidden md:flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#8E8E93] bg-[#121215] border border-[#222228] px-3 py-1 rounded-lg">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]" />
+          <span>Madrid Server</span>
+          <span className="text-white font-semibold">{madridClock.time}</span>
+          <span>{madridClock.zoneAbbr}</span>
+        </div>
+
         {/* Right: PWA Install, Notifications Bell & Profile Avatar */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <PWAInstallButton variant="compact" />
           <button
             onClick={() => {

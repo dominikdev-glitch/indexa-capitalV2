@@ -25,6 +25,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useMadridServerClock } from '../utils/serverTime.ts';
 import {
   UserProfile,
   Wallet,
@@ -74,6 +75,7 @@ interface AdminViewProps {
 
 export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const { firebaseUser, userProfile, isAdmin } = useAuth();
+  const madridClock = useMadridServerClock();
 
   const [currentPage, setCurrentPage] = useState<AdminPageId>(() => {
     if (typeof window !== 'undefined') {
@@ -791,8 +793,12 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             })}
           </nav>
 
-          {/* Zone 3: Back to App Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Madrid Server Clock & Back to App Action */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#8E8E93] bg-[#121215] border border-[#222228] px-2.5 py-1.5 rounded-xl">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]" />
+              <span>Madrid {madridClock.time} {madridClock.zoneAbbr}</span>
+            </span>
             <button
               type="button"
               onClick={handleExitAdmin}

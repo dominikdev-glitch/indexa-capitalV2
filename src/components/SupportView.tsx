@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Zap,
+  ExternalLink,
 } from 'lucide-react';
 import { QUANTUM_FAQS, QUANTUM_STATISTICS } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
@@ -64,11 +65,23 @@ export const SupportView: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 text-xs bg-[#101012] border border-[#242428] px-3 py-1.5 rounded-xl">
-            <span className="text-[#8E8E93]">Total Paid Out:</span>
-            <span className="text-[#EAEAEA] font-bold tabular-nums">
-              {QUANTUM_STATISTICS.totalPaidOut}
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 text-xs bg-[#101012] border border-[#242428] px-3 py-1.5 rounded-xl">
+              <span className="text-[#8E8E93]">Total Paid Out:</span>
+              <span className="text-[#EAEAEA] font-bold tabular-nums">
+                {QUANTUM_STATISTICS.totalPaidOut}
+              </span>
+            </div>
+            <a
+              href="https://t.me/indexacapitaltradessupport"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold bg-[#0C2229] hover:bg-[#12333D] text-[#38BDF8] border border-[#14798D] px-3 py-1.5 rounded-xl transition cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Telegram Live Support</span>
+              <ExternalLink className="w-3 h-3 opacity-80" />
+            </a>
           </div>
         </div>
 
@@ -150,8 +163,23 @@ export const SupportView: React.FC = () => {
               </h2>
             </div>
             <p className="text-xs text-[#8E8E93] mt-1">
-              Connect directly with our 24/7 institutional trading & custody engineers.
+              Connect directly with our 24/7 institutional custody &amp; settlement desk.
             </p>
+            <a
+              href="https://t.me/indexacapitaltradessupport"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2.5 flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#0C2229] hover:bg-[#11303A] border border-[#14798D]/70 text-xs transition group"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Send className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                <div className="min-w-0">
+                  <span className="text-white font-semibold block truncate">Message Support on Telegram</span>
+                  <span className="text-[10px] text-[#38BDF8] block truncate">@indexacapitaltradessupport</span>
+                </div>
+              </div>
+              <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+            </a>
           </div>
 
           {ticketSubmitted ? (
@@ -221,7 +249,14 @@ export const SupportView: React.FC = () => {
 
           <div className="mt-2.5 pt-2 border-t border-[#242428] flex items-center justify-between text-[10px] text-[#8E8E93]">
             <span>Average response: &lt; 5 minutes</span>
-            <span className="text-[#22D3EE] font-medium">Smartsupp Live Integration</span>
+            <a
+              href="https://t.me/indexacapitaltradessupport"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#22D3EE] hover:underline font-medium"
+            >
+              t.me/indexacapitaltradessupport
+            </a>
           </div>
         </div>
       </div>

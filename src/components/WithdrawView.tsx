@@ -17,37 +17,16 @@ import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
+  OFFICIAL_CRYPTO_WALLETS,
   requestWithdrawal,
   roundCurrency,
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { CryptoWalletInfo, WithdrawalRequest } from '../types/index.ts';
 import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
+import { formatMadridDateTime } from '../utils/serverTime.ts';
 
-export const WITHDRAWAL_PAYOUT_METHODS: CryptoWalletInfo[] = [
-  {
-    id: 'usdt_trc20',
-    currency: 'USDT',
-    name: 'Tether USDT',
-    symbol: 'USDT',
-    network: 'Tron (TRC20)',
-    address: '',
-    minDepositUsd: 20,
-    confirmationsNeeded: 1,
-    color: '#26A17B',
-  },
-  {
-    id: 'usdc_base',
-    currency: 'USDC',
-    name: 'USD Coin',
-    symbol: 'USDC',
-    network: 'Base Network',
-    address: '',
-    minDepositUsd: 20,
-    confirmationsNeeded: 1,
-    color: '#0052FF',
-  },
-];
+export const WITHDRAWAL_PAYOUT_METHODS: CryptoWalletInfo[] = OFFICIAL_CRYPTO_WALLETS;
 
 interface WithdrawViewProps {
   onSuccess?: () => void;
@@ -57,7 +36,7 @@ interface WithdrawViewProps {
 export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActiveTab }) => {
   const { wallet, userProfile, refreshWallet } = useAuth();
 
-  const [selectedAsset, setSelectedAsset] = useState<CryptoWalletInfo>(WITHDRAWAL_PAYOUT_METHODS[0]);
+  const [selectedAsset, setSelectedAsset] = useState<CryptoWalletInfo>(WITHDRAWAL_PAYOUT_METHODS[1] || WITHDRAWAL_PAYOUT_METHODS[0]);
   const [withdrawAmount, setWithdrawAmount] = useState<number>(100);
   const [destinationAddress, setDestinationAddress] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -272,7 +251,7 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
         /* Main Withdrawal Form */
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           
-          {/* Card 1: Asset & Network Selector (USDT TRC20 / Base USDC Only) */}
+          {/* Card 1: Asset & Network Selector (All 7 Supported Networks) */}
           <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-lg">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
@@ -283,11 +262,11 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
                   Select Payout Method
                 </h2>
               </div>
-              <span className="text-[11px] text-[#4ADE80] font-medium">USDT TRC20 & Base USDC</span>
+              <span className="text-[11px] text-[#4ADE80] font-medium">7 Multi-Chain Networks</span>
             </div>
 
-            {/* Exactly 2 Payout Networks: USDT TRC20 & Base USDC */}
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            {/* All 7 Official Networks */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
               {WITHDRAWAL_PAYOUT_METHODS.map((w) => {
                 const isSelected = selectedAsset.id === w.id;
                 return (
@@ -553,9 +532,10 @@ export const WithdrawView: React.FC<WithdrawViewProps> = ({ onSuccess, setActive
                       {wd.destination ? `${wd.destination.slice(0, 6)}...${wd.destination.slice(-4)}` : '—'}
                     </td>
                     <td className="py-2.5 text-[11px] text-[#71717A]">
-                      {new Date(wd.requestedAt).toLocaleDateString(undefined, {
+                      {formatMadridDateTime(wd.requestedAt, {
                         month: 'short',
                         day: 'numeric',
+                        year: undefined,
                         hour: '2-digit',
                         minute: '2-digit',
                       })}

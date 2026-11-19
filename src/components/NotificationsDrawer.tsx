@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { NotificationItem } from '../types/index.ts';
+import { formatMadridDate, formatMadridTime } from '../utils/serverTime.ts';
 
 interface NotificationsDrawerProps {
   isOpen: boolean;
@@ -96,7 +97,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({ isOpen
                         {n.message}
                       </p>
                       <span className="text-[9px] text-[#71717A] mt-1 block">
-                        {new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {new Date(n.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                        {formatMadridTime(n.createdAt)} · {formatMadridDate(n.createdAt, { month: 'short', day: 'numeric', year: undefined })}
                       </span>
                     </div>
                   </div>

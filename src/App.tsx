@@ -456,6 +456,31 @@ function AppContent() {
         onOpenDeposit={handleOpenDeposit}
       />
 
+      {/* Floating 24/7 Telegram Support Button */}
+      <a
+        href="https://t.me/indexacapitaltradessupport"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Telegram Live Support"
+        title="24/7 Telegram Support"
+        className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] right-4 sm:bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:right-6 z-40 inline-flex items-center gap-2 px-3 py-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-[#121418]/95 hover:bg-[#19202B] text-white border border-sky-400/35 hover:border-sky-400/70 shadow-xl shadow-black/60 backdrop-blur-md transition active:scale-95 group"
+      >
+        <span className="relative flex items-center justify-center">
+          <svg
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            className="w-4 h-4 text-[#38BDF8] group-hover:scale-105 transition-transform"
+            aria-hidden="true"
+          >
+            <path d="M21.944 4.186a1.12 1.12 0 0 0-1.158-.19L2.79 11.127a1.12 1.12 0 0 0 .062 2.1l4.46 1.464 1.72 5.424a.9.9 0 0 0 1.49.383l2.467-2.382 4.598 3.384a1.12 1.12 0 0 0 1.76-.662l2.89-15.42a1.12 1.12 0 0 0-.293-1.232Zm-4.29 3.63-7.614 6.86a.75.75 0 0 0-.224.374l-.562 2.41-.99-3.122 9.39-6.522Z" />
+          </svg>
+          <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121418]" />
+        </span>
+        <span className="hidden sm:inline text-xs font-semibold tracking-tight text-white">
+          Support
+        </span>
+      </a>
+
       {/* Floating Notifications Drawer */}
       <NotificationsDrawer
         isOpen={notificationsOpen}

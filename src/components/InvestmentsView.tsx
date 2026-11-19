@@ -18,6 +18,7 @@ import {
   formatCountdownDuration,
   syncDueUserInvestments,
 } from '../services/financialEngine.ts';
+import { formatMadridDate } from '../utils/serverTime.ts';
 
 interface InvestmentsViewProps {
   onOpenInvest: () => void;
@@ -236,9 +237,10 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {filtered.map((inv) => {
             const telemetry = computeLivePlanTelemetry(inv, nowMs);
-            const endsLabel = new Date(telemetry.maturityMs).toLocaleDateString(undefined, {
+            const endsLabel = formatMadridDate(telemetry.maturityMs, {
               month: 'short',
               day: 'numeric',
+              year: undefined,
             });
             const countdownText = formatCountdownDuration(telemetry.msUntilNextPayout);
 

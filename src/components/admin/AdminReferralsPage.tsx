@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { ReferralCommission } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
+import { formatMadridDate } from '../../utils/serverTime.ts';
 
 interface AdminReferralsPageProps {
   data: AdminSharedData;
@@ -297,7 +298,7 @@ export const AdminReferralsPage: React.FC<AdminReferralsPageProps> = ({
                         </span>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
-                        {new Date(r.createdAt).toLocaleDateString()}
+                        {formatMadridDate(r.createdAt)}
                       </td>
                     </tr>
                   );

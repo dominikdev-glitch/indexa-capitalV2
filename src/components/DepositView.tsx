@@ -26,6 +26,7 @@ import {
 import { CryptoWalletInfo, Transaction } from '../types/index.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
 import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
+import { formatMadridDateTime } from '../utils/serverTime.ts';
 
 interface DepositViewProps {
   onSuccess?: () => void;
@@ -289,7 +290,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   Select Deposit Asset & Network
                 </h2>
               </div>
-              <span className="text-[11px] text-[#8E8E93]">6 Multi-Chain Assets</span>
+              <span className="text-[11px] text-[#8E8E93]">7 Multi-Chain Networks</span>
             </div>
 
             {/* Upgraded Grid of Asset & Network Cards: 2 per row */}
@@ -442,9 +443,10 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                           </span>
                         </td>
                         <td className="py-2.5 text-[11px] text-[#71717A]">
-                          {new Date(tx.createdAt).toLocaleDateString(undefined, {
+                          {formatMadridDateTime(tx.createdAt, {
                             month: 'short',
                             day: 'numeric',
+                            year: undefined,
                             hour: '2-digit',
                             minute: '2-digit',
                           })}

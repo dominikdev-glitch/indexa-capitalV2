@@ -58,7 +58,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, onClo
       id: 'referral',
       label: 'Referral & Partner',
       icon: Users,
-      badge: '10% Bonus',
+      badge: '5% Bonus',
     },
     {
       id: 'investments',

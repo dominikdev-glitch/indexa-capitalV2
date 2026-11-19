@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Layers,
+  Send,
 } from 'lucide-react';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db, auth } from '../firebase/config.ts';
@@ -20,6 +21,7 @@ import {
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { UserAvatar } from './AvatarIcons.tsx';
+import { formatMadridDate, useMadridServerClock } from '../utils/serverTime.ts';
 
 interface DashboardViewProps {
   onOpenDeposit: () => void;
@@ -139,6 +141,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectInvestment,
 }) => {
   const { userProfile, wallet } = useAuth();
+  const madridClock = useMadridServerClock();
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [planFilter, setPlanFilter] = useState<'all' | 'active' | 'matured'>('all');
   const [showBalance, setShowBalance] = useState(true);
@@ -273,15 +276,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            {/* Top Greeting with User Avatar */}
-            <div className="flex items-center gap-2.5 mb-1.5">
-              <UserAvatar avatarId={userProfile?.avatar} size="sm" />
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs sm:text-sm text-[#8E8E93] font-normal">Hi,</span>
-                <span className="text-xs sm:text-sm text-white font-medium capitalize">
-                  {userProfile?.fullName || (userProfile?.email ? userProfile.email.split('@')[0] : 'Investor')}
-                </span>
+            {/* Top Greeting with User Avatar & Madrid Server Time */}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-2.5">
+                <UserAvatar avatarId={userProfile?.avatar} size="sm" />
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs sm:text-sm text-[#8E8E93] font-normal">Hi,</span>
+                  <span className="text-xs sm:text-sm text-white font-medium capitalize">
+                    {userProfile?.fullName || (userProfile?.email ? userProfile.email.split('@')[0] : 'Investor')}
+                  </span>
+                </div>
               </div>
+              <span className="text-[11px] font-mono tabular-nums text-[#8E8E93] inline-flex items-center gap-1.5">
+                <Clock className="w-3 h-3 text-[#4ADE80]" />
+                <span>Madrid {madridClock.shortTime} {madridClock.zoneAbbr}</span>
+              </span>
             </div>
 
             <div className="flex items-center gap-2 mb-1">
@@ -357,26 +366,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Referral & Partnership Banner */}
-      <div
-        onClick={() => setActiveTab('referral')}
-        className="bg-[#141416] hover:bg-[#18181D] border border-[#242428] hover:border-[#38383E] rounded-2xl p-3.5 sm:p-4 shadow-lg cursor-pointer transition flex items-center justify-between gap-3 group"
-      >
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-[#1C1C22] border border-[#2E2E34] flex items-center justify-center text-[#4ADE80] shrink-0 group-hover:scale-105 transition-transform">
-            <Users className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs sm:text-sm font-semibold text-white">Referral & Partnership Program</span>
-              <span className="text-[11px] text-[#4ADE80] font-medium">· 10% Direct Commission</span>
+      {/* Referral & Telegram Support Action Row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div
+          onClick={() => setActiveTab('referral')}
+          className="bg-[#141416] hover:bg-[#18181D] border border-[#242428] hover:border-[#38383E] rounded-2xl p-3.5 sm:p-4 shadow-lg cursor-pointer transition flex items-center justify-between gap-3 group"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#1C1C22] border border-[#2E2E34] flex items-center justify-center text-[#4ADE80] shrink-0 group-hover:scale-105 transition-transform">
+              <Users className="w-4 h-4" />
             </div>
-            <span className="text-[11px] text-[#8E8E93] block mt-0.5">
-              Invite investors to earn 10% instant commission credited to your balance
-            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs sm:text-sm font-semibold text-white">Referral &amp; Partnership</span>
+                <span className="text-[11px] text-[#4ADE80] font-medium">· 5% Direct Commission</span>
+              </div>
+              <span className="text-[11px] text-[#8E8E93] block mt-0.5 truncate">
+                Invite investors to earn 5% instant commission credited to your balance
+              </span>
+            </div>
           </div>
+          <ChevronRight className="w-4 h-4 text-[#71717A] group-hover:text-white transition-colors shrink-0" />
         </div>
-        <ChevronRight className="w-4 h-4 text-[#71717A] group-hover:text-white transition-colors shrink-0" />
+
+        <a
+          href="https://t.me/indexacapitaltradessupport"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="bg-[#141416] hover:bg-[#18181D] border border-[#242428] hover:border-[#229ED9]/60 rounded-2xl p-3.5 sm:p-4 shadow-lg cursor-pointer transition flex items-center justify-between gap-3 group"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#122432] border border-[#229ED9]/40 flex items-center justify-center text-[#38BDF8] shrink-0 group-hover:scale-105 transition-transform">
+              <Send className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs sm:text-sm font-semibold text-white">24/7 Support Desk</span>
+                <span className="text-[11px] text-[#38BDF8] font-medium">· Telegram Live Chat</span>
+              </div>
+              <span className="text-[11px] text-[#8E8E93] block mt-0.5 truncate">
+                Message Indexa Capital support directly on Telegram for fast assistance
+              </span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#71717A] group-hover:text-[#38BDF8] transition-colors shrink-0" />
+        </a>
       </div>
 
       {/* LOWER SECTION: Upgraded Plans Holds Card (Shows Every Bought Plan) */}
@@ -495,9 +529,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {visibleTelemetries.map(({ inv, telemetry }) => {
               const theme = getPlanBlendTheme(inv.planId, inv.planName);
-              const endsLabel = new Date(telemetry.maturityMs).toLocaleDateString(undefined, {
+              const endsLabel = formatMadridDate(telemetry.maturityMs, {
                 month: 'short',
                 day: 'numeric',
+                year: undefined,
               });
               const countdownText = formatCountdownDuration(telemetry.msUntilNextPayout);
 

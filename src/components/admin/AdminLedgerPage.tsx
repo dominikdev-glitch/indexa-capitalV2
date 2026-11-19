@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Search, X, Download } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { AdminSharedData } from './adminTypes.ts';
+import { formatMadridDateTime } from '../../utils/serverTime.ts';
 
 interface AdminLedgerPageProps {
   data: AdminSharedData;
@@ -247,7 +248,7 @@ export const AdminLedgerPage: React.FC<AdminLedgerPageProps> = ({ data }) => {
                         {l.memo}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
-                        {new Date(l.createdAt).toLocaleString()}
+                        {formatMadridDateTime(l.createdAt, { includeZone: true })}
                       </td>
                     </tr>
                   ))}
@@ -287,7 +288,7 @@ export const AdminLedgerPage: React.FC<AdminLedgerPageProps> = ({ data }) => {
                       {log.metadata}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono text-[11px] text-[#71717A] whitespace-nowrap">
-                      {new Date(log.timestamp).toLocaleString()}
+                      {formatMadridDateTime(log.timestamp, { includeZone: true })}
                     </td>
                   </tr>
                 ))}

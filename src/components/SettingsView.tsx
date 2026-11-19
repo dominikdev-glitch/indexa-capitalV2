@@ -459,12 +459,13 @@ export const SettingsView: React.FC = () => {
               onChange={(e) => setDefaultPayoutRail(e.target.value)}
               className="w-full bg-[#141416] border border-[#242428] rounded-lg p-2 text-xs text-white focus:outline-none focus:border-white"
             >
-              <option value="USDT-TRC20">USDT (Tron TRC20) - Fast &amp; Low Fee</option>
-              <option value="USDC-BASE">USDC (Base)</option>
-              <option value="BTC">Bitcoin (BTC)</option>
-              <option value="USDT-ERC20">USDT (Ethereum ERC20)</option>
-              <option value="ETH">Ethereum (ETH)</option>
-              <option value="SOL">Solana (SOL)</option>
+              <option value="USDT-TRC20">Tether USDT (Tron TRC20) - Fast &amp; Low Fee</option>
+              <option value="BTC">Bitcoin (Bitcoin Native)</option>
+              <option value="USDT-ERC20">Tether USDT (Ethereum ERC20)</option>
+              <option value="ETH">Ethereum (Ethereum Mainnet ERC20)</option>
+              <option value="SOL">Solana (Solana Mainnet)</option>
+              <option value="TRX">Tron (Tron Network)</option>
+              <option value="DOGE">Dogecoin (Dogecoin Network)</option>
             </select>
           </div>
 

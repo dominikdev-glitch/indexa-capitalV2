@@ -208,7 +208,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                     Enterprise Multi-Chain Custody & Autonomous Execution
                   </h1>
                   <p className="text-xs sm:text-sm text-[#A1A1AA] leading-relaxed">
-                    Indexa Capital combines enterprise multi-signature cold storage with automated daily yield clearing. Our settlement protocol guarantees instantaneous reconciliation across Tron and Base networks without third-party delay.
+                    Indexa Capital combines enterprise multi-signature cold storage with automated daily yield clearing. Our settlement protocol guarantees accurate reconciliation across Bitcoin, Ethereum, Tron, Solana, and Dogecoin networks without third-party delay.
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -222,7 +222,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                     </div>
                     <div className="flex items-center gap-2.5 text-xs text-white">
                       <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                      <span>Strict USDT TRC20 & Base USDC Clearance</span>
+                      <span>7 Supported Crypto Custody Networks</span>
                     </div>
                     <div className="flex items-center gap-2.5 text-xs text-white">
                       <ShieldCheck className="w-4 h-4 text-[#4ADE80] shrink-0" />
@@ -256,8 +256,8 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                   </div>
                   <div className="p-4 rounded-2xl bg-[#08080A] border border-[#222226] text-left">
                     <span className="text-[11px] text-[#71717A] block font-medium">Referral Commission</span>
-                    <span className="text-2xl font-extrabold text-[#4ADE80] tabular-nums block mt-1">10.00%</span>
-                    <span className="text-[10px] text-[#71717A] mt-0.5 block">Instant Direct Payout</span>
+                    <span className="text-2xl font-extrabold text-[#4ADE80] tabular-nums block mt-1">5.00%</span>
+                    <span className="text-[10px] text-[#71717A] mt-0.5 block">Tier 1 Direct Payout</span>
                   </div>
                   <div className="p-4 rounded-2xl bg-[#08080A] border border-[#222226] text-left">
                     <span className="text-[11px] text-[#71717A] block font-medium">Settlement Speed</span>
@@ -347,7 +347,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                 <span className="text-3xl font-extrabold text-[#2A2A32] block mb-3 font-mono">02</span>
                 <h3 className="text-sm font-bold text-white mb-1.5">Deposit Inbound Capital</h3>
                 <p className="text-xs text-[#8E8E93] leading-relaxed">
-                  Fund your balance using USDT (TRC20), Base USDC, Bitcoin, Ethereum, Solana, or Tron with 0% institutional surcharge.
+                  Fund your balance using Bitcoin (BTC), Tether USDT (TRC20 &amp; ERC20), Ethereum (ETH), Solana (SOL), Tron (TRX), or Dogecoin (DOGE) with 0% institutional surcharge.
                 </p>
               </div>
               <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226]">
@@ -361,7 +361,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                 <span className="text-3xl font-extrabold text-[#2A2A32] block mb-3 font-mono">04</span>
                 <h3 className="text-sm font-bold text-white mb-1.5">Instant Settlement</h3>
                 <p className="text-xs text-[#8E8E93] leading-relaxed">
-                  Withdraw available returns and returned principal directly to your external USDT TRC20 or Base USDC wallet with zero hold.
+                  Withdraw available returns and returned principal directly to your external crypto wallet across any of the 7 supported networks with zero hold.
                 </p>
               </div>
             </div>
@@ -567,10 +567,10 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                   <span>Referral Partner Program</span>
                 </div>
                 <h1 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
-                  Earn 10% Instant Direct Commission.
+                  Earn 5% Instant Direct Commission.
                 </h1>
                 <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                  Partner with Indexa Capital and build recurring institutional referral revenue. Receive 10% directly in your available balance on every deposit and fixed-term contract activated through your personal link.
+                  Partner with Indexa Capital and build recurring institutional referral revenue. Receive 5% directly on Tier 1 invites (plus 3% Tier 2 &amp; 1% Tier 3) in your available balance on every funded allocation through your personal link.
                 </p>
                 <div className="pt-3 flex flex-wrap gap-3">
                   <button
@@ -603,16 +603,16 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] space-y-2">
                 <Zap className="w-5 h-5 text-[#4ADE80]" />
-                <h3 className="text-sm font-bold text-white">10% Instant Credit</h3>
+                <h3 className="text-sm font-bold text-white">5% Instant Tier 1 Credit</h3>
                 <p className="text-xs text-[#8E8E93] leading-relaxed">
                   No waiting period or monthly batching. Commissions are credited automatically the moment your referred investor funds an allocation.
                 </p>
               </div>
               <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] space-y-2">
                 <Wallet className="w-5 h-5 text-[#4ADE80]" />
-                <h3 className="text-sm font-bold text-white">USDT TRC20 & Base USDC Payouts</h3>
+                <h3 className="text-sm font-bold text-white">7 Multi-Chain Payout Networks</h3>
                 <p className="text-xs text-[#8E8E93] leading-relaxed">
-                  Withdraw partner commissions directly to your external USDT TRC20 or Base USDC address anytime with 0.00% platform surcharge.
+                  Withdraw partner commissions directly to your external BTC, USDT (TRC20/ERC20), ETH, SOL, TRX, or DOGE address anytime with 0.00% platform surcharge.
                 </p>
               </div>
               <div className="p-6 rounded-3xl bg-[#0D0D10] border border-[#222226] space-y-2">
@@ -640,7 +640,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                 <div className="p-4 rounded-2xl bg-[#121215] border border-[#1E1E24]">
                   <span className="font-mono text-[#4ADE80] font-bold block mb-1">STEP 03</span>
                   <span className="text-white font-semibold block mb-1">Settle Commissions Instantly</span>
-                  <p className="text-[#8E8E93]">Withdraw 100% of earned commissions directly to USDT TRC20 or Base USDC.</p>
+                  <p className="text-[#8E8E93]">Withdraw 100% of earned commissions directly to BTC, USDT (TRC20/ERC20), ETH, SOL, TRX, or DOGE.</p>
                 </div>
               </div>
             </div>
@@ -665,7 +665,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-white">1. Information We Collect</h2>
                 <p>
-                  When you register or authenticate with Indexa Capital, we collect essential account identifiers including your display name, email address, verification tier, and on-chain wallet settlement addresses designated for USDT (TRC20) and USDC (Base).
+                  When you register or authenticate with Indexa Capital, we collect essential account identifiers including your display name, email address, verification tier, and on-chain wallet settlement addresses designated across Bitcoin (BTC), Tether USDT (TRC20 &amp; ERC20), Ethereum (ETH), Solana (SOL), Tron (TRX), and Dogecoin (DOGE).
                 </p>
               </section>
               <section className="space-y-2">
@@ -677,7 +677,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-white">3. Multi-Chain Wallet Isolation</h2>
                 <p>
-                  Inbound deposit addresses and outbound withdrawal settlement addresses (strictly USDT TRC20 and Base USDC) are cryptographically isolated per account to prevent cross-account attribution leakage.
+                  Inbound deposit addresses and outbound withdrawal settlement addresses (across BTC, USDT TRC20/ERC20, ETH, SOL, TRX, and DOGE) are cryptographically isolated per account to prevent cross-account attribution leakage.
                 </p>
               </section>
               <section className="space-y-2">
@@ -714,13 +714,13 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-white">2. Withdrawal Settlement Protocol</h2>
                 <p>
-                  All outbound withdrawals are settled exclusively in <strong>USDT (Tron TRC20)</strong> or <strong>USDC (Base Network)</strong> with 0.00% platform surcharge. Investors are solely responsible for verifying destination network compatibility and wallet address accuracy prior to confirming settlement.
+                  All outbound withdrawals are settled across our 7 supported blockchain networks — <strong>Bitcoin (BTC), Tether USDT (TRC20 &amp; ERC20), Ethereum (ETH), Solana (SOL), Tron (TRX), and Dogecoin (DOGE)</strong> — with 0.00% platform surcharge. Investors are solely responsible for verifying destination network compatibility and wallet address accuracy prior to confirming settlement.
                 </p>
               </section>
               <section className="space-y-2">
                 <h2 className="text-base font-bold text-white">3. Referral Partner Conduct</h2>
                 <p>
-                  Partners receive a 10% direct commission on eligible funded allocations. Self-referral farming, misleading representation, or automated spam distribution is strictly prohibited and may result in forfeiture of pending partner rewards.
+                  Partners receive a 5% direct Tier 1 commission (plus 3% Tier 2 and 1% Tier 3) on eligible funded allocations. Self-referral farming, misleading representation, or automated spam distribution is strictly prohibited and may result in forfeiture of pending partner rewards.
                 </p>
               </section>
               <section className="space-y-2">
