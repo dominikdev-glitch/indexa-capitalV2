@@ -1,21 +1,48 @@
-import React, { useState } from 'react';
-import { Search, X, Download } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Search, X, Download, AlertTriangle, RefreshCw } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { AdminSharedData } from './adminTypes.ts';
 import { formatMadridDateTime } from '../../utils/serverTime.ts';
 
 interface AdminLedgerPageProps {
   data: AdminSharedData;
+  isReconciling?: boolean;
+  onReconcileLedger?: () => void;
 }
 
-export const AdminLedgerPage: React.FC<AdminLedgerPageProps> = ({ data }) => {
+export const AdminLedgerPage: React.FC<AdminLedgerPageProps> = ({
+  data,
+  isReconciling = false,
+  onReconcileLedger,
+}) => {
   const { ledgerEntries, auditLogs, userMap } = data;
   const [subTab, setSubTab] = useState<'entries' | 'audit'>('entries');
   const [search, setSearch] = useState('');
 
-  const totalDebits = ledgerEntries.reduce((sum, e) => sum + (e.debit || 0), 0);
-  const totalCredits = ledgerEntries.reduce((sum, e) => sum + (e.credit || 0), 0);
-  const isLedgerBalanced = Math.abs(totalDebits - totalCredits) < 0.01;
+  const totalDebits = roundCurrency(ledgerEntries.reduce((sum, e) => sum + (e.debit || 0), 0));
+  const totalCredits = roundCurrency(ledgerEntries.reduce((sum, e) => sum + (e.credit || 0), 0));
+  const netVariance = roundCurrency(totalDebits - totalCredits);
+  const isLedgerBalanced = Math.abs(netVariance) < 0.01;
+
+  const unbalancedGroups = useMemo(() => {
+    const map = new Map<string, { transactionId: string; dr: number; cr: number; memo: string; accountId: string }>();
+    for (const e of ledgerEntries) {
+      const key = e.transactionId || e.entryId;
+      const cur = map.get(key) || {
+        transactionId: key,
+        dr: 0,
+        cr: 0,
+        memo: e.memo || '',
+        accountId: e.accountId,
+      };
+      cur.dr = roundCurrency(cur.dr + (e.debit || 0));
+      cur.cr = roundCurrency(cur.cr + (e.credit || 0));
+      map.set(key, cur);
+    }
+    return Array.from(map.values())
+      .map((g) => ({ ...g, diff: roundCurrency(g.dr - g.cr) }))
+      .filter((g) => Math.abs(g.diff) >= 0.01);
+  }, [ledgerEntries]);
 
   const qLower = search.trim().toLowerCase();
 
@@ -164,6 +191,11 @@ export const AdminLedgerPage: React.FC<AdminLedgerPageProps> = ({ data }) => {
           >
             {isLedgerBalanced ? 'Balanced' : 'Mismatch'}
           </span>
+          {!isLedgerBalanced && (
+            <span className="text-[11px] text-rose-300/90 font-mono tabular-nums mt-0.5 block">
+              {netVariance > 0 ? 'DR exceeds CR' : 'CR exceeds DR'} by ${Math.abs(netVariance).toLocaleString()}
+            </span>
+          )}
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
           <span className="text-[11px] text-[#8E8E93] block">Audit Events</span>
@@ -172,6 +204,38 @@ export const AdminLedgerPage: React.FC<AdminLedgerPageProps> = ({ data }) => {
           </span>
         </div>
       </div>
+
+      {!isLedgerBalanced && unbalancedGroups.length > 0 && (
+        <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 text-xs font-semibold text-rose-200">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                {unbalancedGroups.length} unpaired transaction{unbalancedGroups.length === 1 ? '' : 's'} detected
+                ({netVariance > 0 ? `+$${netVariance.toLocaleString()} Debit` : `+$${Math.abs(netVariance).toLocaleString()} Credit`})
+              </span>
+            </div>
+            <p className="text-[11px] text-rose-200/80 font-mono truncate">
+              {unbalancedGroups
+                .slice(0, 3)
+                .map((g) => `${g.transactionId} (${g.diff > 0 ? `missing CR $${g.diff.toLocaleString()}` : `missing DR $${Math.abs(g.diff).toLocaleString()}`})`)
+                .join(' · ')}
+              {unbalancedGroups.length > 3 ? ` · +${unbalancedGroups.length - 3} more` : ''}
+            </p>
+          </div>
+          {onReconcileLedger && (
+            <button
+              type="button"
+              disabled={isReconciling}
+              onClick={onReconcileLedger}
+              className="bg-white hover:bg-[#EAEAEA] disabled:opacity-60 text-[#0A0A0B] font-bold text-xs px-3.5 py-2 rounded-xl transition flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isReconciling ? 'animate-spin' : ''}`} />
+              <span>{isReconciling ? 'Balancing...' : 'Balance Unpaired Entries'}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Data Card */}
       <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4 space-y-4">

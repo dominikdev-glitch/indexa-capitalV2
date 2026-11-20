@@ -10,6 +10,7 @@ import {
   Calculator,
   Check,
   MapPin,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import {
@@ -17,9 +18,9 @@ import {
   OFFICIAL_CRYPTO_WALLETS,
   calculateInvestmentReturn,
 } from '../services/financialEngine.ts';
-import heroArchitectureImg from '../assets/images/hero_wealth_architecture_1794781556274.jpg';
-import custodyHardwareImg from '../assets/images/custody_hardware_vault_1794781556232.jpg';
-import treasuryDeskImg from '../assets/images/treasury_ledger_desk_1794781557290.jpg';
+import heroArchitectureImg from '../assets/images/hero_wealth_architecture.webp';
+import custodyHardwareImg from '../assets/images/custody_hardware_vault.webp';
+import treasuryDeskImg from '../assets/images/treasury_ledger_desk.webp';
 import { useMadridServerClock } from '../utils/serverTime.ts';
 
 interface LandingViewProps {
@@ -90,8 +91,11 @@ export const LandingView: React.FC<LandingViewProps> = ({
             className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-lg"
           >
             <img
-              src="/logo.jpeg"
+              src="/logo-thumb.webp"
               alt="Indexa Capital"
+              width={32}
+              height={32}
+              decoding="async"
               className="h-8 w-8 rounded-lg object-cover border border-[#2A2A32]"
             />
             <span className="font-bold text-sm tracking-tight text-white">
@@ -288,6 +292,11 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <img
                   src={heroArchitectureImg}
                   alt="Indexa Capital headquarters digital wealth office in Madrid"
+                  width={1080}
+                  height={603}
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-center"
                 />
@@ -591,6 +600,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <img
                   src={custodyHardwareImg}
                   alt="Titanium cryptographic custody module on dark slate surface"
+                  width={920}
+                  height={687}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-center"
                 />
@@ -703,6 +716,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <img
                   src={treasuryDeskImg}
                   alt="Quantitative market analysis desk at Indexa Capital"
+                  width={920}
+                  height={687}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover object-center"
                 />
@@ -742,27 +759,47 @@ export const LandingView: React.FC<LandingViewProps> = ({
               Sign In
             </button>
           </div>
+          <div className="pt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[#8E8E93]">
+            <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
+              <Mail className="w-3.5 h-3.5 text-[#4ADE80]" />
+              <span>Official Desk Email:</span>
+            </span>
+            <a
+              href="mailto:support@indexacapitaltrades.com"
+              className="text-white hover:text-[#4ADE80] font-medium transition underline-offset-4 hover:underline"
+            >
+              support@indexacapitaltrades.com
+            </a>
+            <span className="text-[#2A2A32]" aria-hidden="true">·</span>
+            <a
+              href="mailto:info@indexacapitaltrades.com"
+              className="text-white hover:text-[#4ADE80] font-medium transition underline-offset-4 hover:underline"
+            >
+              info@indexacapitaltrades.com
+            </a>
+          </div>
         </div>
       </section>
 
       {/* QUIET INSTITUTIONAL FOOTER */}
-      <footer className="bg-[#070709] py-8 px-4 sm:px-6 lg:px-8 text-xs text-[#71717A] pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
-        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row items-center justify-between gap-4">
-          <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-center sm:text-left">
-            <span className="whitespace-nowrap">
-              © 2026 Indexa Capital · indexacapitaltrades.com
-            </span>
-            <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
-            <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
-              <MapPin className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
-              <span>Headquarters: Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
-            </span>
-            <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
-            <span className="font-mono tabular-nums text-[#8E8E93]">
-              Madrid Time: {madridClock.shortTime} {madridClock.zoneAbbr}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-5">
+      <footer className="bg-[#070709] py-8 px-4 sm:px-6 lg:px-8 text-xs text-[#71717A] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(4rem+env(safe-area-inset-bottom,0px))]">
+        <div className="max-w-7xl mx-auto flex flex-col gap-5">
+          <div className="flex flex-col lg:flex-row items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-center sm:text-left">
+              <span className="whitespace-nowrap">
+                © 2026 Indexa Capital · indexacapitaltrades.com
+              </span>
+              <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
+              <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
+                <MapPin className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
+                <span>Headquarters: Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
+              </span>
+              <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
+              <span className="font-mono tabular-nums text-[#8E8E93]">
+                Madrid Time: {madridClock.shortTime} {madridClock.zoneAbbr}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-5">
             <button
               type="button"
               onClick={() => scrollToSection('plans')}
@@ -805,6 +842,23 @@ export const LandingView: React.FC<LandingViewProps> = ({
             >
               Terms of Service
             </button>
+          </div>
+          </div>
+          <div className="pt-4 border-t border-[#16161B] flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-[11px] text-[#A1A1AA]">
+            <a
+              href="mailto:support@indexacapitaltrades.com"
+              className="inline-flex items-center gap-1.5 hover:text-white transition"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#4ADE80]" />
+              <span>Support: support@indexacapitaltrades.com</span>
+            </a>
+            <a
+              href="mailto:info@indexacapitaltrades.com"
+              className="inline-flex items-center gap-1.5 hover:text-white transition"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#4ADE80]" />
+              <span>General Inquiries: info@indexacapitaltrades.com</span>
+            </a>
           </div>
         </div>
       </footer>

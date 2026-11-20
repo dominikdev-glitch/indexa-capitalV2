@@ -44,6 +44,10 @@ export function roundCurrency(amount: number): number {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
 }
 
+function createUniqueSuffix(): string {
+  return `${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+}
+
 /**
  * Official Deposit Crypto Wallets for Indexa Capital (Indexacapitaltrades.com)
  */
@@ -792,10 +796,11 @@ export async function createInvestmentPosition(params: {
   const maturityDate = new Date(startDate.getTime() + plan.durationDays * 24 * 60 * 60 * 1000);
   const nextPayoutDate = new Date(startDate.getTime() + 24 * 60 * 60 * 1000);
 
+  const uidSuffix = createUniqueSuffix();
   const investmentId = `IDX-INV-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-  const transactionId = `TX-${Date.now()}`;
-  const ledgerDebitId = `LED-DR-${Date.now()}`;
-  const ledgerCreditId = `LED-CR-${Date.now()}`;
+  const transactionId = `TX-INV-${uidSuffix}`;
+  const ledgerDebitId = `LED-DR-INV-${uidSuffix}`;
+  const ledgerCreditId = `LED-CR-INV-${uidSuffix}`;
   const nowIso = new Date().toISOString();
 
   const newInvestment: Investment = {
@@ -1117,8 +1122,9 @@ export async function settleDepositWebhook(
       };
 
   const nowIso = new Date().toISOString();
-  const ledgerDebitId = `LED-DR-${Date.now()}`;
-  const ledgerCreditId = `LED-CR-${Date.now()}`;
+  const depSuffix = createUniqueSuffix();
+  const ledgerDebitId = `LED-DR-DEP-${depSuffix}`;
+  const ledgerCreditId = `LED-CR-DEP-${depSuffix}`;
 
   const debitEntry: LedgerEntry = {
     entryId: ledgerDebitId,
@@ -1371,9 +1377,10 @@ export async function claimDailyPayout(investmentId: string): Promise<{
       ? toMillis(inv.nextPayoutAt ?? inv.nextPayoutDate)
       : Date.now();
   const advancedNextMs = baseNextMs + ONE_DAY_MS;
-  const txId = `TX-DAILY-${Date.now()}`;
-  const ledgerDr = `LED-DR-DAILY-${Date.now()}`;
-  const ledgerCr = `LED-CR-DAILY-${Date.now()}`;
+  const dailySuffix = createUniqueSuffix();
+  const txId = `TX-DAILY-${dailySuffix}`;
+  const ledgerDr = `LED-DR-DAILY-${dailySuffix}`;
+  const ledgerCr = `LED-CR-DAILY-${dailySuffix}`;
 
   const walletRef = doc(db, 'wallets', inv.userId);
   const walletSnap = await getDoc(walletRef);
@@ -1845,9 +1852,10 @@ export async function forceMatureInvestment(investmentId: string, adminId: strin
   const wallet = walletSnap.data() as Wallet;
 
   const nowIso = new Date().toISOString();
-  const txId = `TX-SETTLE-${Date.now()}`;
-  const ledDr = `LED-DR-SETTLE-${Date.now()}`;
-  const ledCr = `LED-CR-SETTLE-${Date.now()}`;
+  const settleSuffix = createUniqueSuffix();
+  const txId = `TX-SETTLE-${settleSuffix}`;
+  const ledDr = `LED-DR-SETTLE-${settleSuffix}`;
+  const ledCr = `LED-CR-SETTLE-${settleSuffix}`;
   const settlementRef = `SETTLE-${inv.investmentId}-${Date.now().toString().slice(-4)}`;
 
   const batch = writeBatch(db);
@@ -2037,8 +2045,9 @@ export async function approveWithdrawal(params: {
   const walletSnap = await getDoc(walletRef);
   const currentWallet = walletSnap.data() as Wallet;
 
-  const ledgerDebitId = `LED-DR-${Date.now()}`;
-  const ledgerCreditId = `LED-CR-${Date.now()}`;
+  const wdSuffix = createUniqueSuffix();
+  const ledgerDebitId = `LED-DR-WD-${wdSuffix}`;
+  const ledgerCreditId = `LED-CR-WD-${wdSuffix}`;
 
   const debitEntry: LedgerEntry = {
     entryId: ledgerDebitId,
@@ -2289,9 +2298,10 @@ export async function adjustUserWalletBalance(params: {
       ? roundCurrency(currentWallet.availableBalance + roundedAmount)
       : roundCurrency(currentWallet.availableBalance - roundedAmount);
 
-  const txId = `TX-ADJ-${Date.now()}`;
-  const ledgerDrId = `LED-DR-ADJ-${Date.now()}`;
-  const ledgerCrId = `LED-CR-ADJ-${Date.now()}`;
+  const adjSuffix = createUniqueSuffix();
+  const txId = `TX-ADJ-${adjSuffix}`;
+  const ledgerDrId = `LED-DR-ADJ-${adjSuffix}`;
+  const ledgerCrId = `LED-CR-ADJ-${adjSuffix}`;
   const refCode = `ADM-${Date.now().toString().slice(-6)}`;
 
   const batch = writeBatch(db);
@@ -2705,10 +2715,11 @@ export async function approveReferralCommission(params: {
         updatedAt: nowIso,
       };
 
-  const txId = `TX-REF-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
-  const ledDr = `LED-DR-REF-${Date.now()}`;
-  const ledCr = `LED-CR-REF-${Date.now()}`;
-  const notifId = `NOTIF-REF-${Date.now()}`;
+  const refSuffix = createUniqueSuffix();
+  const txId = `TX-REF-${refSuffix}`;
+  const ledDr = `LED-DR-REF-${refSuffix}`;
+  const ledCr = `LED-CR-REF-${refSuffix}`;
+  const notifId = `NOTIF-REF-${refSuffix}`;
 
   const referralId = `${comm.referrerUid}_${comm.referredUserId}`;
   const referralRef = doc(db, 'referrals', referralId);
@@ -3339,6 +3350,74 @@ export async function silentDeleteRecord(params: {
     await deleteDoc(doc(db, collectionName, docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${docId}`);
+  }
+}
+
+export async function reconcileUnbalancedLedgerEntries(params: {
+  entries: LedgerEntry[];
+  adminId: string;
+}): Promise<{ fixedCount: number; totalOffsetAmount: number }> {
+  const { entries, adminId } = params;
+  const groups = new Map<string, { dr: number; cr: number; sample: LedgerEntry }>();
+
+  for (const e of entries) {
+    const key = e.transactionId || e.entryId;
+    const prev = groups.get(key) || { dr: 0, cr: 0, sample: e };
+    prev.dr = roundCurrency(prev.dr + (e.debit || 0));
+    prev.cr = roundCurrency(prev.cr + (e.credit || 0));
+    groups.set(key, prev);
+  }
+
+  const nowIso = new Date().toISOString();
+  const batch = writeBatch(db);
+  let fixedCount = 0;
+  let totalOffsetAmount = 0;
+
+  groups.forEach((group, txKey) => {
+    const diff = roundCurrency(group.dr - group.cr);
+    if (Math.abs(diff) < 0.01) return;
+
+    const absDiff = roundCurrency(Math.abs(diff));
+    const missingType: 'credit' | 'debit' = diff > 0 ? 'credit' : 'debit';
+    const suffix = createUniqueSuffix();
+    const entryId = `LED-${missingType === 'debit' ? 'DR' : 'CR'}-REC-${suffix}`;
+
+    const offsetEntry: LedgerEntry = {
+      entryId,
+      accountId: 'INDEXA_RECONCILIATION_RESERVE',
+      transactionId: txKey,
+      entryType: missingType,
+      debit: missingType === 'debit' ? absDiff : 0,
+      credit: missingType === 'credit' ? absDiff : 0,
+      currency: group.sample.currency || 'USD',
+      createdAt: nowIso,
+      memo: `Reconciliation offset for unpaired transaction ${txKey}`,
+    };
+
+    batch.set(doc(db, 'ledgerEntries', entryId), offsetEntry);
+    fixedCount++;
+    totalOffsetAmount = roundCurrency(totalOffsetAmount + absDiff);
+  });
+
+  if (fixedCount === 0) {
+    return { fixedCount: 0, totalOffsetAmount: 0 };
+  }
+
+  const logId = `LOG-REC-${createUniqueSuffix()}`;
+  batch.set(doc(db, 'auditLogs', logId), {
+    logId,
+    actorId: adminId,
+    action: 'RECONCILE_LEDGER_ENTRIES',
+    targetId: 'LEDGER',
+    timestamp: nowIso,
+    metadata: JSON.stringify({ fixedCount, totalOffsetAmount }),
+  } as AuditLog);
+
+  try {
+    await batch.commit();
+    return { fixedCount, totalOffsetAmount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'ledgerEntries');
   }
 }
 

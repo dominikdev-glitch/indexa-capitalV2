@@ -247,16 +247,30 @@ export const SupportView: React.FC = () => {
             </form>
           )}
 
-          <div className="mt-2.5 pt-2 border-t border-[#242428] flex items-center justify-between text-[10px] text-[#8E8E93]">
+          <div className="mt-2.5 pt-2 border-t border-[#242428] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#8E8E93]">
             <span>Average response: &lt; 5 minutes</span>
-            <a
-              href="https://t.me/indexacapitaltradessupport"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#22D3EE] hover:underline font-medium"
-            >
-              t.me/indexacapitaltradessupport
-            </a>
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href="mailto:support@indexacapitaltrades.com"
+                className="text-[#D4D4D8] hover:text-white hover:underline font-medium"
+              >
+                support@indexacapitaltrades.com
+              </a>
+              <a
+                href="mailto:info@indexacapitaltrades.com"
+                className="text-[#D4D4D8] hover:text-white hover:underline font-medium"
+              >
+                info@indexacapitaltrades.com
+              </a>
+              <a
+                href="https://t.me/indexacapitaltradessupport"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#22D3EE] hover:underline font-medium"
+              >
+                t.me/indexacapitaltradessupport
+              </a>
+            </div>
           </div>
         </div>
       </div>

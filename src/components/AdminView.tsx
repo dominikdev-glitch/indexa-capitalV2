@@ -13,6 +13,7 @@ import {
   Share2,
   TrendingUp,
   FileText,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   collection,
@@ -54,6 +55,7 @@ import {
   approveReferralCommission,
   roundCurrency,
   initializeDefaultPlans,
+  reconcileUnbalancedLedgerEntries,
 } from '../services/financialEngine.ts';
 import { isSystemExcludedEmail } from '../utils/referral.ts';
 import {
@@ -69,6 +71,7 @@ import { AdminUsersPage } from './admin/AdminUsersPage.tsx';
 import { AdminReferralsPage } from './admin/AdminReferralsPage.tsx';
 import { AdminPlansPage } from './admin/AdminPlansPage.tsx';
 import { AdminLedgerPage } from './admin/AdminLedgerPage.tsx';
+import { AdminAccessPage } from './admin/AdminAccessPage.tsx';
 
 interface AdminViewProps {
   onNavigate?: (tab: string) => void;
@@ -332,6 +335,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       }
     });
 
+    const hiddenLedgerTxIds = new Set<string>();
+    ledgerEntries.forEach((l) => {
+      if (hiddenUids.has(l.accountId) && l.transactionId) {
+        hiddenLedgerTxIds.add(l.transactionId);
+      }
+    });
+
     return {
       users,
       userMap,
@@ -340,7 +350,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       withdrawals: withdrawals.filter((w) => !hiddenUids.has(w.userId)),
       allInvestments: allInvestments.filter((i) => !hiddenUids.has(i.userId)),
       plans,
-      ledgerEntries: ledgerEntries.filter((l) => !hiddenUids.has(l.accountId)),
+      ledgerEntries: ledgerEntries.filter(
+        (l) => !hiddenUids.has(l.accountId) && (!l.transactionId || !hiddenLedgerTxIds.has(l.transactionId))
+      ),
       auditLogs: auditLogs.filter((a) => !hiddenUids.has(a.actorId) && !hiddenUids.has(a.targetId)),
       referrals: referrals.filter(
         (r) => !hiddenUids.has(r.referrerUid) && !hiddenUids.has(r.referredUserId)
@@ -750,10 +762,35 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     }
   };
 
+  const handleReconcileLedger = async () => {
+    setBusyId('reconcile-ledger');
+    notify(null, null);
+    try {
+      const res = await reconcileUnbalancedLedgerEntries({
+        entries: sharedData.ledgerEntries,
+        adminId: actorId,
+      });
+      if (res.fixedCount === 0) {
+        notify('Ledger is already balanced.', null);
+      } else {
+        notify(
+          `Balanced ${res.fixedCount} unpaired transaction(s) ($${res.totalOffsetAmount.toLocaleString()} offset).`,
+          null
+        );
+      }
+    } catch (err: unknown) {
+      notify(null, err instanceof Error ? err.message : 'Failed to balance ledger entries');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const pendingDepositsCount = sharedData.depositTransactions.filter((t) => t.status === 'pending').length;
   const pendingWithdrawalsCount = sharedData.withdrawals.filter((w) => w.status === 'pending').length;
   const activeContractsCount = sharedData.allInvestments.filter((i) => i.status === 'active').length;
   const pendingRefCommsCount = sharedData.referralCommissions.filter((c) => c.status === 'pending').length;
+
+  const unverifiedKycCount = sharedData.users.filter((u) => u.kycStatus !== 'verified').length;
 
   const navPages: {
     id: AdminPageId;
@@ -761,14 +798,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     count?: number;
     icon: React.ComponentType<{ className?: string }>;
   }[] = [
-    { id: 'overview', label: 'Overview', icon: LayoutGrid },
+    { id: 'overview', label: 'Home', icon: LayoutGrid },
     { id: 'deposits', label: 'Deposits', count: pendingDepositsCount, icon: ArrowDownLeft },
     { id: 'withdrawals', label: 'Withdrawals', count: pendingWithdrawalsCount, icon: ArrowUpRight },
-    { id: 'settlements', label: 'Settlements', count: activeContractsCount, icon: Play },
     { id: 'users', label: 'Users', count: users.length, icon: Users },
-    { id: 'referrals', label: 'Referrals', count: pendingRefCommsCount, icon: Share2 },
+    { id: 'settlements', label: 'Payouts', count: activeContractsCount, icon: Play },
     { id: 'plans', label: 'Plans', count: plans.length, icon: TrendingUp },
+    { id: 'referrals', label: 'Referrals', count: pendingRefCommsCount, icon: Share2 },
     { id: 'ledger', label: 'Ledger', icon: FileText },
+    { id: 'access', label: 'Admins & KYC', count: unverifiedKycCount, icon: ShieldCheck },
   ];
 
   return (
@@ -899,6 +937,20 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
           </div>
         )}
 
+        {/* Back to Admin Home Shortcut on Dedicated Sub-Pages */}
+        {currentPage !== 'overview' && (
+          <div>
+            <button
+              type="button"
+              onClick={() => navigateAdminPage('overview')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A1A1AA] hover:text-white bg-[#141416] hover:bg-[#1C1C21] border border-[#242428] px-3 py-1.5 rounded-xl transition cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Admin Home</span>
+            </button>
+          </div>
+        )}
+
         {/* Dedicated Page Views */}
         {currentPage === 'overview' && (
           <AdminOverviewPage
@@ -917,6 +969,12 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             }}
             onOpenRejectWithdrawal={(wd) => setRejectWdModal(wd)}
             onApproveRefCommission={handleApproveRefCommission}
+            onOpenAdjustWallet={(u) => {
+              setAdjustWalletUser(u);
+              setAdjustMode('credit');
+              setAdjustAmount('');
+              setAdjustReason('Treasury balance credit');
+            }}
             busyId={busyId}
           />
         )}
@@ -996,7 +1054,24 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
           />
         )}
 
-        {currentPage === 'ledger' && <AdminLedgerPage data={sharedData} />}
+        {currentPage === 'ledger' && (
+          <AdminLedgerPage
+            data={sharedData}
+            isReconciling={busyId === 'reconcile-ledger'}
+            onReconcileLedger={handleReconcileLedger}
+          />
+        )}
+
+        {currentPage === 'access' && (
+          <AdminAccessPage
+            data={sharedData}
+            currentUid={firebaseUser?.uid}
+            busyId={busyId}
+            onVerifyKYC={handleVerifyKYC}
+            onToggleAdmin={handleToggleAdmin}
+            onToggleAccountStatus={handleToggleAccountStatus}
+          />
+        )}
       </main>
 
       {/* MODAL: APPROVE DEPOSIT */}

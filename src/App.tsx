@@ -37,6 +37,69 @@ import {
   setDeviceLockFlag,
 } from './utils/pinLock.ts';
 
+declare global {
+  interface Window {
+    Tawk_API?: {
+      customStyle?: Record<string, unknown>;
+      onLoad?: () => void;
+      onChatMaximized?: () => void;
+      onChatMinimized?: () => void;
+      onChatHidden?: () => void;
+      hideWidget?: () => void;
+      showWidget?: () => void;
+      maximize?: () => void;
+      minimize?: () => void;
+      toggle?: () => void;
+    };
+    Tawk_LoadStart?: Date;
+  }
+}
+
+function FloatingOnlineSupport({
+  hasBottomNav = false,
+  isChatOpen = false,
+  onOpenChat,
+}: {
+  hasBottomNav?: boolean;
+  isChatOpen?: boolean;
+  onOpenChat: () => void;
+}) {
+  if (isChatOpen) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpenChat}
+      aria-label="Online Live Support"
+      title="24/7 Online Live Support"
+      className={`fixed left-4 sm:left-6 z-40 inline-flex items-center gap-2 px-3 py-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-[#121418]/95 hover:bg-[#17231E] text-white border border-emerald-400/35 hover:border-emerald-400/70 shadow-xl shadow-black/60 backdrop-blur-md transition active:scale-95 group cursor-pointer ${
+        hasBottomNav
+          ? 'bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+          : 'bottom-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-6'
+      }`}
+    >
+      <span className="relative flex items-center justify-center">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="w-4 h-4 text-[#4ADE80] group-hover:scale-105 transition-transform"
+          aria-hidden="true"
+        >
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+        <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121418] animate-pulse" />
+      </span>
+      <span className="hidden sm:inline text-xs font-semibold tracking-tight text-white">
+        Online Support
+      </span>
+    </button>
+  );
+}
+
 function FloatingTelegramSupport({ hasBottomNav = false }: { hasBottomNav?: boolean }) {
   return (
     <a
@@ -109,9 +172,91 @@ function AppContent() {
   const [isPinLocked, setIsPinLocked] = useState(false);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [tawkOpen, setTawkOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const wasSignedInRef = useRef(false);
   const lastActivityWriteRef = useRef(0);
+  const pendingTawkOpenRef = useRef(false);
+  const tawkLoadedRef = useRef(false);
+
+  // Initialize Tawk.to Live Support Widget on bottom-left
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const api = (window.Tawk_API = window.Tawk_API || {});
+    window.Tawk_LoadStart = window.Tawk_LoadStart || new Date();
+    api.customStyle = {
+      visibility: {
+        desktop: { position: 'bl', xOffset: 16, yOffset: 20 },
+        mobile: { position: 'bl', xOffset: 16, yOffset: 76 },
+      },
+    };
+
+    api.onLoad = () => {
+      tawkLoadedRef.current = true;
+      if (pendingTawkOpenRef.current) {
+        pendingTawkOpenRef.current = false;
+        api.showWidget?.();
+        api.maximize?.();
+        setTawkOpen(true);
+      } else {
+        api.hideWidget?.();
+        setTawkOpen(false);
+      }
+    };
+
+    api.onChatMaximized = () => {
+      api.showWidget?.();
+      setTawkOpen(true);
+    };
+
+    api.onChatMinimized = () => {
+      setTawkOpen(false);
+      api.hideWidget?.();
+    };
+
+    api.onChatHidden = () => {
+      setTawkOpen(false);
+      api.hideWidget?.();
+    };
+
+    const existingScript = document.querySelector(
+      'script[src*="embed.tawk.to/6b003385690eb33cbd131363"]'
+    );
+    if (!existingScript) {
+      const s1 = document.createElement('script');
+      s1.async = true;
+      s1.src = 'https://embed.tawk.to/6b003385690eb33cbd131363/default';
+      s1.charset = 'UTF-8';
+      s1.setAttribute('crossorigin', '*');
+      const s0 = document.getElementsByTagName('script')[0];
+      if (s0 && s0.parentNode) {
+        s0.parentNode.insertBefore(s1, s0);
+      } else {
+        document.head.appendChild(s1);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'xyz' || activeTab === 'admin') {
+      window.Tawk_API?.hideWidget?.();
+      setTawkOpen(false);
+    }
+  }, [activeTab]);
+
+  const handleOpenOnlineSupport = () => {
+    const api = window.Tawk_API;
+    if (api && tawkLoadedRef.current && typeof api.maximize === 'function') {
+      api.showWidget?.();
+      api.maximize();
+      setTawkOpen(true);
+    } else {
+      pendingTawkOpenRef.current = true;
+      api?.showWidget?.();
+      api?.maximize?.();
+    }
+  };
 
   const effectivePinConfig = firebaseUser
     ? resolveEffectivePinConfig(firebaseUser.uid, userProfile?.pinConfig)
@@ -318,6 +463,7 @@ function AppContent() {
           onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
         />
         <OfflineIndicator />
+        <FloatingOnlineSupport isChatOpen={tawkOpen} onOpenChat={handleOpenOnlineSupport} />
         <FloatingTelegramSupport />
       </div>
     );
@@ -340,6 +486,7 @@ function AppContent() {
           onOpenAuth={(mode = 'login') => handleOpenAuth(mode, 'dashboard')}
         />
         <OfflineIndicator />
+        <FloatingOnlineSupport isChatOpen={tawkOpen} onOpenChat={handleOpenOnlineSupport} />
         <FloatingTelegramSupport />
       </>
     );
@@ -361,6 +508,7 @@ function AppContent() {
           }}
         />
         <OfflineIndicator />
+        <FloatingOnlineSupport isChatOpen={tawkOpen} onOpenChat={handleOpenOnlineSupport} />
         <FloatingTelegramSupport />
       </>
     );
@@ -535,7 +683,12 @@ function AppContent() {
         onOpenDeposit={handleOpenDeposit}
       />
 
-      {/* Floating 24/7 Telegram Support Button */}
+      {/* Floating 24/7 Online Support (Tawk.to - Left) & Telegram Support (Right) */}
+      <FloatingOnlineSupport
+        hasBottomNav
+        isChatOpen={tawkOpen}
+        onOpenChat={handleOpenOnlineSupport}
+      />
       <FloatingTelegramSupport hasBottomNav />
 
       {/* Floating Notifications Drawer */}

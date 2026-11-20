@@ -81,7 +81,7 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-4 left-4 z-[100] flex items-center gap-2 rounded-xl bg-amber-500/95 px-3 py-1.5 text-[11px] font-semibold text-[#0A0A0B] shadow-lg">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-6 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 rounded-xl bg-amber-500/95 px-3 py-1.5 text-[11px] font-semibold text-[#0A0A0B] shadow-lg whitespace-nowrap">
       <span className="h-2 w-2 rounded-full bg-[#0A0A0B] animate-pulse" />
       <span>No Internet — Showing Saved Info</span>
     </div>

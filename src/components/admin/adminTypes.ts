@@ -19,7 +19,8 @@ export type AdminPageId =
   | 'users'
   | 'referrals'
   | 'plans'
-  | 'ledger';
+  | 'ledger'
+  | 'access';
 
 export const ADMIN_PAGE_IDS: AdminPageId[] = [
   'overview',
@@ -30,6 +31,7 @@ export const ADMIN_PAGE_IDS: AdminPageId[] = [
   'referrals',
   'plans',
   'ledger',
+  'access',
 ];
 
 export function parseAdminPageFromPath(pathname: string): AdminPageId | null {
