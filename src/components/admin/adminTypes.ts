@@ -15,6 +15,7 @@ export type AdminPageId =
   | 'overview'
   | 'deposits'
   | 'withdrawals'
+  | 'wallets'
   | 'settlements'
   | 'users'
   | 'referrals'
@@ -26,6 +27,7 @@ export const ADMIN_PAGE_IDS: AdminPageId[] = [
   'overview',
   'deposits',
   'withdrawals',
+  'wallets',
   'settlements',
   'users',
   'referrals',

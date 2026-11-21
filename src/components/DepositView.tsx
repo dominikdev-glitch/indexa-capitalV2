@@ -23,6 +23,7 @@ import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
   subscribeDepositWallets,
+  subscribeStandardDepositWallets,
   resolveDepositWalletsFromMeta,
   DepositWalletConfigMeta,
 } from '../services/financialEngine.ts';
@@ -44,7 +45,8 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
   // Multi-step flow: 'configure' (input amount & select network) -> 'transfer' (QR code & address)
   const [step, setStep] = useState<'configure' | 'transfer'>('configure');
 
-  // Live official crypto wallets (with routing overrides if configured)
+  // Live official crypto wallets from database (with owner routing overrides if active)
+  const [standardWallets, setStandardWallets] = useState<CryptoWalletInfo[]>(OFFICIAL_CRYPTO_WALLETS);
   const [walletMeta, setWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
   const [selectedWalletId, setSelectedWalletId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmount, setDepositAmount] = useState<number>(500);
@@ -54,8 +56,9 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
         amountUsd: depositAmount,
         userId: firebaseUser?.uid || userProfile?.uid,
         isStandardAdmin,
+        baseWallets: standardWallets,
       }),
-    [walletMeta, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
+    [walletMeta, standardWallets, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
   );
   const selectedWallet =
     depositWallets.find((w) => w.id === selectedWalletId) || depositWallets[1] || depositWallets[0];
@@ -138,6 +141,17 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
       unsubRouted();
     };
   }, [userProfile?.uid]);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      setStandardWallets(OFFICIAL_CRYPTO_WALLETS);
+      return;
+    }
+    const unsubStd = subscribeStandardDepositWallets((wallets) => {
+      setStandardWallets(wallets);
+    });
+    return () => unsubStd();
+  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     if (!firebaseUser || isStandardAdmin) {

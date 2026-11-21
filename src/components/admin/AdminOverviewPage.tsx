@@ -56,7 +56,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
   } = data;
 
   const [userSearch, setUserSearch] = useState('');
-  const [userFilter, setUserFilter] = useState<'all' | 'admins' | 'unverified' | 'suspended'>('all');
+  const [userFilter, setUserFilter] = useState<'all' | 'active' | 'admins' | 'suspended'>('all');
 
   const pendingDeposits = depositTransactions.filter((t) => t.status === 'pending');
   const pendingDepositsTotal = roundCurrency(
@@ -86,7 +86,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
   const adminCount = users.filter(
     (u) => u.isAdmin === true || u.isadmin === true || u.role === 'admin'
   ).length;
-  const unverifiedKycCount = users.filter((u) => u.kycStatus !== 'verified').length;
+  const suspendedCount = users.filter((u) => u.accountStatus === 'suspended').length;
   const pendingRefComms = referralCommissions.filter((c) => c.status === 'pending');
 
   const sectionButtons: Array<{
@@ -128,6 +128,14 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
       icon: Users,
     },
     {
+      id: 'wallets',
+      title: 'Deposit Wallets',
+      description: 'Edit database receiving crypto addresses',
+      statusText: '7 coins configured',
+      statusTone: 'neutral',
+      icon: WalletIcon,
+    },
+    {
       id: 'settlements',
       title: 'Daily Payouts',
       description: 'Run 5% daily profit cycles & settle plans',
@@ -164,14 +172,6 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
       statusTone: isLedgerBalanced ? 'green' : 'rose',
       icon: FileText,
     },
-    {
-      id: 'access',
-      title: 'Admins & KYC',
-      description: 'Verify user IDs, admin roles & suspensions',
-      statusText: `${adminCount} admins · ${unverifiedKycCount} pending KYC`,
-      statusTone: unverifiedKycCount > 0 ? 'amber' : 'neutral',
-      icon: ShieldCheck,
-    },
   ];
 
   const qLower = userSearch.trim().toLowerCase();
@@ -179,8 +179,8 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
     const userIsAdmin = Boolean(
       u.isAdmin === true || u.isadmin === true || u.role === 'admin'
     );
+    if (userFilter === 'active' && u.accountStatus === 'suspended') return false;
     if (userFilter === 'admins' && !userIsAdmin) return false;
-    if (userFilter === 'unverified' && u.kycStatus === 'verified') return false;
     if (userFilter === 'suspended' && u.accountStatus !== 'suspended') return false;
     if (!qLower) return true;
     return (
@@ -232,7 +232,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
             {users.length}
           </span>
           <span className="text-[11px] text-[#71717A] mt-0.5 block">
-            {adminCount} admin{adminCount === 1 ? '' : 's'} · {unverifiedKycCount} unverified
+            {adminCount} admin{adminCount === 1 ? '' : 's'} · {users.length - suspendedCount} active
           </span>
         </div>
 
@@ -367,6 +367,15 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
 
             <button
               type="button"
+              onClick={() => onNavigatePage('access')}
+              className="bg-[#1C1C21] hover:bg-[#26262E] text-white border border-[#2E2E36] text-xs font-semibold px-3.5 py-2 rounded-xl transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Admins &amp; Access</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => onNavigatePage('users')}
               className="bg-[#1C1C21] hover:bg-[#26262E] text-white border border-[#2E2E36] text-xs font-semibold px-3.5 py-2 rounded-xl transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -381,11 +390,11 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
           <div className="flex items-center gap-1 bg-[#0C0C0E] p-1 rounded-xl border border-[#242428] self-start overflow-x-auto max-w-full">
             {[
               { id: 'all' as const, label: `All (${users.length})` },
+              { id: 'active' as const, label: `Active (${users.length - suspendedCount})` },
               { id: 'admins' as const, label: `Admins (${adminCount})` },
-              { id: 'unverified' as const, label: `Pending KYC (${unverifiedKycCount})` },
               {
                 id: 'suspended' as const,
-                label: `Suspended (${users.filter((u) => u.accountStatus === 'suspended').length})`,
+                label: `Suspended (${suspendedCount})`,
               },
             ].map((tab) => (
               <button
@@ -463,19 +472,13 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                           <span aria-hidden="true" className="text-[#52525B]">·</span>
                           <span
                             className={
-                              u.kycStatus === 'verified'
-                                ? 'text-[#4ADE80]'
-                                : 'text-amber-400'
+                              u.accountStatus === 'suspended'
+                                ? 'text-rose-400 font-semibold'
+                                : 'text-[#4ADE80]'
                             }
                           >
-                            KYC {u.kycStatus}
+                            {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
                           </span>
-                          {u.accountStatus === 'suspended' && (
-                            <>
-                              <span aria-hidden="true" className="text-[#52525B]">·</span>
-                              <span className="text-rose-400 font-semibold">Suspended</span>
-                            </>
-                          )}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-white whitespace-nowrap">

@@ -15,7 +15,6 @@ interface AdminUsersPageProps {
   currentUid?: string;
   busyId: string | null;
   onOpenAdjustWallet: (user: UserProfile) => void;
-  onVerifyKYC: (user: UserProfile) => void;
   onToggleAdmin: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
 }
@@ -25,24 +24,23 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
   currentUid,
   busyId,
   onOpenAdjustWallet,
-  onVerifyKYC,
   onToggleAdmin,
   onToggleAccountStatus,
 }) => {
   const { users, userMap, wallets, allInvestments } = data;
-  const [filter, setFilter] = useState<'all' | 'admins' | 'pending_kyc' | 'suspended'>('all');
+  const [filter, setFilter] = useState<'all' | 'active' | 'admins' | 'suspended'>('all');
   const [search, setSearch] = useState('');
   const [inspectUser, setInspectUser] = useState<UserProfile | null>(null);
 
   const adminUsers = users.filter((u) => u.isAdmin === true || u.isadmin === true || u.role === 'admin');
-  const verifiedUsers = users.filter((u) => u.kycStatus === 'verified');
   const suspendedUsers = users.filter((u) => u.accountStatus === 'suspended');
+  const activeUsersCount = users.length - suspendedUsers.length;
 
   const qLower = search.trim().toLowerCase();
   const filtered = users.filter((u) => {
     const userIsAdmin = Boolean(u.isAdmin === true || u.isadmin === true || u.role === 'admin');
+    if (filter === 'active' && u.accountStatus === 'suspended') return false;
     if (filter === 'admins' && !userIsAdmin) return false;
-    if (filter === 'pending_kyc' && u.kycStatus === 'verified') return false;
     if (filter === 'suspended' && u.accountStatus !== 'suspended') return false;
     if (!qLower) return true;
     return (
@@ -72,7 +70,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
             Investors, Wallets &amp; Access Roles
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Inspect user profiles, adjust wallet funds, verify KYC, suspend accounts, or toggle administrator privileges.
+            Inspect user profiles, adjust wallet funds, suspend accounts, or toggle administrator privileges.
           </p>
         </div>
 
@@ -108,12 +106,12 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
           <span className="text-[11px] text-[#71717A] mt-0.5 block">Registered investors</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Verified KYC</span>
+          <span className="text-[11px] text-[#8E8E93] block">Active Accounts</span>
           <span className="text-lg font-bold font-mono tabular-nums text-[#4ADE80] mt-1 block">
-            {verifiedUsers.length}
+            {activeUsersCount}
           </span>
           <span className="text-[11px] text-[#71717A] mt-0.5 block">
-            {users.length - verifiedUsers.length} unverified
+            Accounts in good standing
           </span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
@@ -138,7 +136,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
           <div className="flex items-center gap-1 bg-[#0C0C0E] p-1 rounded-xl border border-[#242428] self-start overflow-x-auto max-w-full">
             {[
               { id: 'all' as const, label: 'All' },
-              { id: 'pending_kyc' as const, label: 'Unverified KYC' },
+              { id: 'active' as const, label: 'Active' },
               { id: 'admins' as const, label: 'Admins' },
               { id: 'suspended' as const, label: 'Suspended' },
             ].map((item) => (
@@ -182,7 +180,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                   <th className="py-2.5 px-3 font-medium">Investor</th>
                   <th className="py-2.5 px-3 font-medium text-right">Available</th>
                   <th className="py-2.5 px-3 font-medium text-right">Deposited</th>
-                  <th className="py-2.5 px-3 font-medium">KYC</th>
+                  <th className="py-2.5 px-3 font-medium">Status</th>
                   <th className="py-2.5 px-3 font-medium">Access Role</th>
                   <th className="py-2.5 px-3 font-medium text-right">Operations</th>
                 </tr>
@@ -228,15 +226,13 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span
-                          className={`text-[11px] font-semibold capitalize ${
-                            u.kycStatus === 'verified'
-                              ? 'text-[#4ADE80]'
-                              : u.kycStatus === 'rejected'
+                          className={`text-[11px] font-semibold ${
+                            u.accountStatus === 'suspended'
                               ? 'text-rose-400'
-                              : 'text-amber-400'
+                              : 'text-[#4ADE80]'
                           }`}
                         >
-                          {u.kycStatus}
+                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -268,17 +264,6 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                             <WalletIcon className="w-3 h-3" />
                             <span>Adjust</span>
                           </button>
-
-                          {u.kycStatus !== 'verified' && (
-                            <button
-                              type="button"
-                              disabled={busyId === `kyc-${u.uid}`}
-                              onClick={() => onVerifyKYC(u)}
-                              className="px-2.5 py-1.5 rounded-lg bg-[#1F1F26] hover:bg-[#2A2A34] text-white border border-[#32323C] text-[11px] font-medium transition cursor-pointer"
-                            >
-                              Verify KYC
-                            </button>
-                          )}
 
                           {!isSelf && (
                             <button
@@ -370,10 +355,6 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
               <div className="flex justify-between">
                 <span className="text-[#8E8E93]">Account Status</span>
                 <span className="capitalize font-medium text-white">{inspectUser.accountStatus || 'active'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#8E8E93]">KYC Status</span>
-                <span className="capitalize font-medium text-white">{inspectUser.kycStatus}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#8E8E93]">Referral Code</span>

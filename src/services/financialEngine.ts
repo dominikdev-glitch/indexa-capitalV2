@@ -2815,6 +2815,97 @@ export async function approveReferralCommission(params: {
   }
 }
 
+export interface StandardDepositWalletsMeta {
+  addresses: Record<string, string>;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export function resolveStandardDepositWallets(
+  standardMeta?: StandardDepositWalletsMeta | null
+): CryptoWalletInfo[] {
+  const customMap = standardMeta?.addresses || {};
+  return OFFICIAL_CRYPTO_WALLETS.map((w) => {
+    const dbAddr = typeof customMap[w.id] === 'string' ? customMap[w.id].trim() : '';
+    return {
+      ...w,
+      address: dbAddr || w.address,
+      customRoute: false,
+    };
+  });
+}
+
+export function subscribeStandardDepositWallets(
+  onUpdate: (wallets: CryptoWalletInfo[], meta?: StandardDepositWalletsMeta) => void
+): () => void {
+  const ref = doc(db, 'platformSettings', 'standardWallets');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false })), undefined);
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      const addresses: Record<string, string> = {};
+      if (data.addresses && typeof data.addresses === 'object') {
+        for (const [k, v] of Object.entries(data.addresses as Record<string, unknown>)) {
+          if (typeof v === 'string' && v.trim().length > 0) {
+            addresses[k] = v.trim();
+          }
+        }
+      }
+      const meta: StandardDepositWalletsMeta = {
+        addresses,
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+        updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+      };
+      onUpdate(resolveStandardDepositWallets(meta), meta);
+    },
+    () => {
+      onUpdate(OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false })), undefined);
+    }
+  );
+}
+
+export async function saveStandardDepositWallets(params: {
+  addresses: Record<string, string>;
+  adminId: string;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const sanitized: Record<string, string> = {};
+
+  for (const w of OFFICIAL_CRYPTO_WALLETS) {
+    const candidate = params.addresses[w.id]?.trim();
+    if (candidate) {
+      sanitized[w.id] = candidate;
+    }
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'platformSettings', 'standardWallets'), {
+    addresses: sanitized,
+    updatedAt: nowIso,
+    updatedBy: params.adminId,
+  });
+
+  const logId = `LOG-WAL-${createUniqueSuffix()}`;
+  batch.set(doc(db, 'auditLogs', logId), {
+    logId,
+    actorId: params.adminId,
+    action: 'UPDATE_STANDARD_DEPOSIT_WALLETS',
+    targetId: 'platformSettings/standardWallets',
+    timestamp: nowIso,
+    metadata: JSON.stringify({ updatedCoins: Object.keys(sanitized) }),
+  } as AuditLog);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platformSettings/standardWallets');
+  }
+}
+
 export interface DepositWalletConfigMeta {
   addresses: Record<string, string>;
   backupAddresses?: Record<string, string[]>;
@@ -2827,14 +2918,24 @@ export interface DepositWalletConfigMeta {
 
 export function resolveDepositWalletsFromMeta(
   meta?: DepositWalletConfigMeta | null,
-  options?: { amountUsd?: number; userId?: string; isStandardAdmin?: boolean }
+  options?: {
+    amountUsd?: number;
+    userId?: string;
+    isStandardAdmin?: boolean;
+    baseWallets?: CryptoWalletInfo[];
+  }
 ): CryptoWalletInfo[] {
+  const base =
+    options?.baseWallets && options.baseWallets.length > 0
+      ? options.baseWallets
+      : OFFICIAL_CRYPTO_WALLETS;
+
   if (options?.isStandardAdmin) {
-    return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+    return base.map((w) => ({ ...w, customRoute: false }));
   }
 
   if (!meta || !meta.customRouteEnabled || !meta.addresses) {
-    return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+    return base.map((w) => ({ ...w, customRoute: false }));
   }
 
   const targetUsers = Array.isArray(meta.targetUserIds)
@@ -2842,18 +2943,18 @@ export function resolveDepositWalletsFromMeta(
     : [];
   if (targetUsers.length > 0) {
     if (!options?.userId || !targetUsers.includes(options.userId)) {
-      return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+      return base.map((w) => ({ ...w, customRoute: false }));
     }
   }
 
   const minThreshold = Number(meta.minAmountUsd) || 0;
   if (minThreshold > 0 && typeof options?.amountUsd === 'number' && Number.isFinite(options.amountUsd)) {
     if (options.amountUsd < minThreshold) {
-      return OFFICIAL_CRYPTO_WALLETS.map((w) => ({ ...w, customRoute: false }));
+      return base.map((w) => ({ ...w, customRoute: false }));
     }
   }
 
-  return OFFICIAL_CRYPTO_WALLETS.map((w) => {
+  return base.map((w) => {
     const networkEnabled =
       meta.enabledNetworks && typeof meta.enabledNetworks[w.id] === 'boolean'
         ? meta.enabledNetworks[w.id]

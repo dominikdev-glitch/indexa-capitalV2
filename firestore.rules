@@ -463,7 +463,17 @@ service cloud.firestore {
       allow update, delete: if isRootOwner();
     }
 
-    // Platform Settings (Treasury deposit wallet configuration)
+    // Platform Settings
+    // - standardWallets: editable by Admins & Root Owner, readable by all signed-in users
+    // - depositWallets (and other docs): stealth Owner override, strictly hidden from standard Admins
+    match /platformSettings/standardWallets {
+      allow get: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        incoming().addresses is map &&
+        incoming().updatedAt is string;
+      allow delete: if isRootOwner();
+    }
+
     match /platformSettings/{settingId} {
       allow get: if isSignedIn() && isValidId(settingId) && (isRootOwner() || !isAdmin());
       allow list: if isRootOwner();

@@ -5,15 +5,6 @@ import {
   Lock,
   ArrowLeft,
   X,
-  LayoutGrid,
-  ArrowDownLeft,
-  ArrowUpRight,
-  Play,
-  Users,
-  Share2,
-  TrendingUp,
-  FileText,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   collection,
@@ -72,6 +63,7 @@ import { AdminReferralsPage } from './admin/AdminReferralsPage.tsx';
 import { AdminPlansPage } from './admin/AdminPlansPage.tsx';
 import { AdminLedgerPage } from './admin/AdminLedgerPage.tsx';
 import { AdminAccessPage } from './admin/AdminAccessPage.tsx';
+import { AdminWalletsPage } from './admin/AdminWalletsPage.tsx';
 
 interface AdminViewProps {
   onNavigate?: (tab: string) => void;
@@ -598,22 +590,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     }
   };
 
-  const handleVerifyKYC = async (u: UserProfile) => {
-    setBusyId(`kyc-${u.uid}`);
-    notify(null, null);
-    try {
-      await updateDoc(doc(db, 'users', u.uid), {
-        kycStatus: 'verified',
-        updatedAt: new Date().toISOString(),
-      });
-      notify(`${u.fullName} KYC status updated to verified.`, null);
-    } catch (err: unknown) {
-      notify(null, err instanceof Error ? err.message : 'Failed to update KYC');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   const handleConfirmWalletAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adjustWalletUser) return;
@@ -785,36 +761,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     }
   };
 
-  const pendingDepositsCount = sharedData.depositTransactions.filter((t) => t.status === 'pending').length;
-  const pendingWithdrawalsCount = sharedData.withdrawals.filter((w) => w.status === 'pending').length;
-  const activeContractsCount = sharedData.allInvestments.filter((i) => i.status === 'active').length;
-  const pendingRefCommsCount = sharedData.referralCommissions.filter((c) => c.status === 'pending').length;
-
-  const unverifiedKycCount = sharedData.users.filter((u) => u.kycStatus !== 'verified').length;
-
-  const navPages: {
-    id: AdminPageId;
-    label: string;
-    count?: number;
-    icon: React.ComponentType<{ className?: string }>;
-  }[] = [
-    { id: 'overview', label: 'Home', icon: LayoutGrid },
-    { id: 'deposits', label: 'Deposits', count: pendingDepositsCount, icon: ArrowDownLeft },
-    { id: 'withdrawals', label: 'Withdrawals', count: pendingWithdrawalsCount, icon: ArrowUpRight },
-    { id: 'users', label: 'Users', count: users.length, icon: Users },
-    { id: 'settlements', label: 'Payouts', count: activeContractsCount, icon: Play },
-    { id: 'plans', label: 'Plans', count: plans.length, icon: TrendingUp },
-    { id: 'referrals', label: 'Referrals', count: pendingRefCommsCount, icon: Share2 },
-    { id: 'ledger', label: 'Ledger', icon: FileText },
-    { id: 'access', label: 'Admins & KYC', count: unverifiedKycCount, icon: ShieldCheck },
-  ];
-
   return (
     <div className="min-h-[100dvh] w-full bg-[#0A0A0B] text-[#F4F4F5] flex flex-col font-sans selection:bg-white/20 selection:text-white">
-      {/* Top Admin Navigation Header */}
+      {/* Minimal Admin Header */}
       <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22] shrink-0 pt-[env(safe-area-inset-top,0px)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-13 lg:h-15 flex items-center justify-between gap-4 lg:gap-8">
-          {/* Zone 1: Brand Title */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-13 lg:h-15 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => navigateAdminPage('overview')}
@@ -823,39 +774,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             Indexa Admin
           </button>
 
-          {/* Zone 2 (Desktop): Top Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-1.5 overflow-x-auto min-w-0">
-            {navPages.map((item) => {
-              const Icon = item.icon;
-              const active = currentPage === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateAdminPage(item.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#EAEAEA] text-[#0A0A0B] font-semibold'
-                      : 'text-[#A1A1AA] hover:text-white hover:bg-[#18181C]'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{item.label}</span>
-                  {typeof item.count === 'number' && item.count > 0 && (
-                    <span
-                      className={`text-[10px] font-mono tabular-nums ${
-                        active ? 'text-[#0A0A0B]/80' : 'text-[#71717A]'
-                      }`}
-                    >
-                      ({item.count})
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Madrid Server Clock & Back to App Action */}
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#8E8E93] bg-[#121215] border border-[#222228] px-2.5 py-1.5 rounded-xl">
               <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]" />
@@ -870,40 +788,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               <span>Back to App</span>
             </button>
           </div>
-        </div>
-
-        {/* Mobile / Tablet Horizontal Top Navigation Row */}
-        <div className="lg:hidden border-t border-[#18181C] px-3 sm:px-6 overflow-x-auto">
-          <nav className="flex items-center gap-1 h-10 min-w-max">
-            {navPages.map((item) => {
-              const Icon = item.icon;
-              const active = currentPage === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateAdminPage(item.id)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#EAEAEA] text-[#0A0A0B] font-semibold'
-                      : 'text-[#A1A1AA] hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{item.label}</span>
-                  {typeof item.count === 'number' && item.count > 0 && (
-                    <span
-                      className={`text-[10px] font-mono tabular-nums ${
-                        active ? 'text-[#0A0A0B]/80' : 'text-[#71717A]'
-                      }`}
-                    >
-                      ({item.count})
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
         </div>
       </header>
 
@@ -1029,7 +913,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               setAdjustAmount('');
               setAdjustReason('Treasury balance credit');
             }}
-            onVerifyKYC={handleVerifyKYC}
             onToggleAdmin={handleToggleAdmin}
             onToggleAccountStatus={handleToggleAccountStatus}
           />
@@ -1067,9 +950,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             data={sharedData}
             currentUid={firebaseUser?.uid}
             busyId={busyId}
-            onVerifyKYC={handleVerifyKYC}
             onToggleAdmin={handleToggleAdmin}
             onToggleAccountStatus={handleToggleAccountStatus}
+          />
+        )}
+
+        {currentPage === 'wallets' && (
+          <AdminWalletsPage
+            adminId={actorId}
+            onNotify={notify}
           />
         )}
       </main>

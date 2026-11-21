@@ -38,6 +38,7 @@ import {
   calculateInvestmentReturn,
   QUANTUM_FAQS,
   subscribeDepositWallets,
+  subscribeStandardDepositWallets,
   saveDepositRoutingConfig,
   subscribeDepositTickets,
   approveDepositTicket,
@@ -49,6 +50,7 @@ import {
   roundCurrency,
 } from '../services/financialEngine.ts';
 import {
+  CryptoWalletInfo,
   InvestmentPlan,
   Transaction,
   UserProfile,
@@ -807,6 +809,7 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
   const [directoryTab, setDirectoryTab] = useState<'routing' | 'tickets' | 'users'>('routing');
 
   // Wallet settings state
+  const [standardSiteWallets, setStandardSiteWallets] = useState<CryptoWalletInfo[]>(OFFICIAL_CRYPTO_WALLETS);
   const [addressDrafts, setAddressDrafts] = useState<Record<string, string>>({});
   const [backupAddresses, setBackupAddresses] = useState<Record<string, string[]>>({});
   const [newBackupDraft, setNewBackupDraft] = useState<Record<string, string>>({});
@@ -853,6 +856,10 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
 
   useEffect(() => {
     if (!firebaseUser || !hasDirectoryScope) return;
+
+    const unsubStdWallets = subscribeStandardDepositWallets((wallets) => {
+      setStandardSiteWallets(wallets);
+    });
 
     const unsubWalletsConfig = subscribeDepositWallets((_wallets, meta) => {
       setAddressDrafts(meta?.addresses ?? {});
@@ -913,6 +920,7 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     );
 
     return () => {
+      unsubStdWallets();
       unsubWalletsConfig();
       unsubTickets();
       unsubUsers();
@@ -1577,7 +1585,7 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {OFFICIAL_CRYPTO_WALLETS.map((cw) => {
+                {standardSiteWallets.map((cw) => {
                   const netEnabled = enabledNetworks[cw.id] !== false;
                   const netBackups = backupAddresses[cw.id] || [];
                   return (

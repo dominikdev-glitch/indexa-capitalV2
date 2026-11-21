@@ -770,13 +770,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
             >
               support@indexacapitaltrades.com
             </a>
-            <span className="text-[#2A2A32]" aria-hidden="true">·</span>
-            <a
-              href="mailto:info@indexacapitaltrades.com"
-              className="text-white hover:text-[#4ADE80] font-medium transition underline-offset-4 hover:underline"
-            >
-              info@indexacapitaltrades.com
-            </a>
           </div>
         </div>
       </section>
@@ -792,7 +785,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
               <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
                 <MapPin className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
-                <span>Headquarters: Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
+                <span>HQ: Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
               </span>
               <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
               <span className="font-mono tabular-nums text-[#8E8E93]">
@@ -843,22 +836,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
               Terms of Service
             </button>
           </div>
-          </div>
-          <div className="pt-4 border-t border-[#16161B] flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-[11px] text-[#A1A1AA]">
-            <a
-              href="mailto:support@indexacapitaltrades.com"
-              className="inline-flex items-center gap-1.5 hover:text-white transition"
-            >
-              <Mail className="w-3.5 h-3.5 text-[#4ADE80]" />
-              <span>Support: support@indexacapitaltrades.com</span>
-            </a>
-            <a
-              href="mailto:info@indexacapitaltrades.com"
-              className="inline-flex items-center gap-1.5 hover:text-white transition"
-            >
-              <Mail className="w-3.5 h-3.5 text-[#4ADE80]" />
-              <span>General Inquiries: info@indexacapitaltrades.com</span>
-            </a>
           </div>
         </div>
       </footer>

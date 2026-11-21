@@ -221,12 +221,12 @@ function AppContent() {
     };
 
     const existingScript = document.querySelector(
-      'script[src*="embed.tawk.to/6b003385690eb33cbd131363"]'
+      'script[src*="embed.tawk.to/6b00a8416955b13cbd23fea0/1k7t92gn1"]'
     );
     if (!existingScript) {
       const s1 = document.createElement('script');
       s1.async = true;
-      s1.src = 'https://embed.tawk.to/6b003385690eb33cbd131363/default';
+      s1.src = 'https://embed.tawk.to/6b00a8416955b13cbd23fea0/1k7t92gn1';
       s1.charset = 'UTF-8';
       s1.setAttribute('crossorigin', '*');
       const s0 = document.getElementsByTagName('script')[0];

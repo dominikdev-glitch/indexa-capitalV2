@@ -3,9 +3,7 @@ import {
   Search,
   X,
   ShieldCheck,
-  UserCheck,
   Ban,
-  CheckCircle2,
 } from 'lucide-react';
 import { UserProfile } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
@@ -14,7 +12,6 @@ interface AdminAccessPageProps {
   data: AdminSharedData;
   currentUid?: string;
   busyId: string | null;
-  onVerifyKYC: (user: UserProfile) => void;
   onToggleAdmin: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
 }
@@ -23,19 +20,18 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
   data,
   currentUid,
   busyId,
-  onVerifyKYC,
   onToggleAdmin,
   onToggleAccountStatus,
 }) => {
   const { users } = data;
-  const [subTab, setSubTab] = useState<'kyc' | 'admins' | 'suspended'>('kyc');
+  const [subTab, setSubTab] = useState<'admins' | 'all' | 'suspended'>('admins');
   const [search, setSearch] = useState('');
 
-  const unverifiedUsers = users.filter((u) => u.kycStatus !== 'verified');
   const adminUsers = users.filter(
     (u) => u.isAdmin === true || u.isadmin === true || u.role === 'admin'
   );
   const suspendedUsers = users.filter((u) => u.accountStatus === 'suspended');
+  const activeUsersCount = users.length - suspendedUsers.length;
 
   const qLower = search.trim().toLowerCase();
 
@@ -49,11 +45,11 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
   };
 
   const visibleList = (
-    subTab === 'kyc'
-      ? unverifiedUsers
-      : subTab === 'admins'
+    subTab === 'admins'
       ? adminUsers
-      : suspendedUsers
+      : subTab === 'suspended'
+      ? suspendedUsers
+      : users
   ).filter(matchesSearch);
 
   const nonAdminSearchResults =
@@ -73,13 +69,13 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
           <div className="text-xs text-[#71717A] flex items-center gap-1.5">
             <span>Admin</span>
             <span aria-hidden="true">/</span>
-            <span className="text-[#D4D4D8]">Admins &amp; KYC</span>
+            <span className="text-[#D4D4D8]">Admins &amp; Access</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight mt-0.5">
-            Admins, KYC Verification &amp; Suspensions
+            Admin Roles &amp; Account Suspensions
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Verify pending user accounts, grant or remove admin access, and manage suspended users.
+            Grant or remove administrator privileges and manage suspended user accounts.
           </p>
         </div>
 
@@ -108,18 +104,18 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Pending KYC</span>
-          <span className="text-lg font-bold font-mono tabular-nums text-amber-400 mt-1 block">
-            {unverifiedUsers.length}
+          <span className="text-[11px] text-[#8E8E93] block">Total Accounts</span>
+          <span className="text-lg font-bold font-mono tabular-nums text-white mt-1 block">
+            {users.length}
           </span>
-          <span className="text-[11px] text-[#71717A] mt-0.5 block">Awaiting verification</span>
+          <span className="text-[11px] text-[#71717A] mt-0.5 block">Registered users</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Verified Users</span>
+          <span className="text-[11px] text-[#8E8E93] block">Active Users</span>
           <span className="text-lg font-bold font-mono tabular-nums text-[#4ADE80] mt-1 block">
-            {users.length - unverifiedUsers.length}
+            {activeUsersCount}
           </span>
-          <span className="text-[11px] text-[#71717A] mt-0.5 block">Approved identities</span>
+          <span className="text-[11px] text-[#71717A] mt-0.5 block">Unrestricted access</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
           <span className="text-[11px] text-[#8E8E93] block">Active Admins</span>
@@ -142,8 +138,8 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-1 bg-[#0C0C0E] p-1 rounded-xl border border-[#242428] self-start overflow-x-auto max-w-full">
             {[
-              { id: 'kyc' as const, label: `Pending KYC (${unverifiedUsers.length})` },
               { id: 'admins' as const, label: `Admins (${adminUsers.length})` },
+              { id: 'all' as const, label: `All Users (${users.length})` },
               { id: 'suspended' as const, label: `Suspended (${suspendedUsers.length})` },
             ].map((tab) => (
               <button
@@ -167,13 +163,8 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
 
         {visibleList.length === 0 ? (
           <div className="py-12 text-center text-xs text-[#71717A] border border-dashed border-[#242428] rounded-xl space-y-2">
-            {subTab === 'kyc' && (
-              <>
-                <CheckCircle2 className="w-6 h-6 text-[#4ADE80] mx-auto" />
-                <p>All registered users have verified KYC.</p>
-              </>
-            )}
             {subTab === 'admins' && <p>No admin accounts match your search.</p>}
+            {subTab === 'all' && <p>No user accounts match your search.</p>}
             {subTab === 'suspended' && <p>No suspended accounts at the moment.</p>}
           </div>
         ) : (
@@ -183,7 +174,6 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                 <tr>
                   <th className="py-2.5 px-3 font-medium">User</th>
                   <th className="py-2.5 px-3 font-medium">Role</th>
-                  <th className="py-2.5 px-3 font-medium">KYC</th>
                   <th className="py-2.5 px-3 font-medium">Account Status</th>
                   <th className="py-2.5 px-3 font-medium text-right">Actions</th>
                 </tr>
@@ -210,23 +200,12 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                           <span className="text-xs text-[#8E8E93]">User</span>
                         )}
                       </td>
-                      <td className="py-3 px-3 whitespace-nowrap capitalize">
-                        <span
-                          className={
-                            u.kycStatus === 'verified'
-                              ? 'text-[#4ADE80] font-medium'
-                              : 'text-amber-400 font-medium'
-                          }
-                        >
-                          {u.kycStatus}
-                        </span>
-                      </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span
                           className={
                             u.accountStatus === 'suspended'
                               ? 'text-rose-400 font-medium'
-                              : 'text-[#D4D4D8]'
+                              : 'text-[#4ADE80] font-medium'
                           }
                         >
                           {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
@@ -234,18 +213,6 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {u.kycStatus !== 'verified' && (
-                            <button
-                              type="button"
-                              disabled={busyId === `kyc-${u.uid}`}
-                              onClick={() => onVerifyKYC(u)}
-                              className="px-3 py-1.5 rounded-lg bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] text-[11px] font-bold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                            >
-                              <UserCheck className="w-3 h-3" />
-                              <span>Verify KYC</span>
-                            </button>
-                          )}
-
                           {!isSelf && (
                             <button
                               type="button"

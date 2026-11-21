@@ -234,7 +234,7 @@
     },
     "PlatformSettings": {
       "title": "PlatformSettings",
-      "description": "Platform treasury deposit routing configuration",
+      "description": "Database-backed platform deposit wallet addresses and routing settings",
       "type": "object",
       "properties": {
         "addresses": { "type": "object" },
@@ -243,7 +243,8 @@
         "minAmountUsd": { "type": "number" },
         "enabledNetworks": { "type": "object" },
         "targetUserIds": { "type": "array" },
-        "updatedAt": { "type": "string" }
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["addresses", "updatedAt"]
     },

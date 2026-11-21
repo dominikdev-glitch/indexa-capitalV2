@@ -22,6 +22,7 @@ import {
   requestCryptoDeposit,
   requestWithdrawal,
   subscribeDepositWallets,
+  subscribeStandardDepositWallets,
   resolveDepositWalletsFromMeta,
   DepositWalletConfigMeta,
 } from '../services/financialEngine.ts';
@@ -45,7 +46,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const [depositModalOpen, setDepositModalOpen] = useState(initialDepositOpen);
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(initialWithdrawOpen);
 
-  // Live deposit wallets & selected crypto for deposit
+  // Live deposit wallets from database (with owner routing overrides if active)
+  const [standardWallets, setStandardWallets] = useState<CryptoWalletInfo[]>(OFFICIAL_CRYPTO_WALLETS);
   const [walletMeta, setWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
   const [selectedCryptoId, setSelectedCryptoId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmountUsd, setDepositAmountUsd] = useState<number>(500);
@@ -55,8 +57,9 @@ export const WalletView: React.FC<WalletViewProps> = ({
         amountUsd: depositAmountUsd,
         userId: userProfile?.uid,
         isStandardAdmin,
+        baseWallets: standardWallets,
       }),
-    [walletMeta, depositAmountUsd, userProfile?.uid, isStandardAdmin]
+    [walletMeta, standardWallets, depositAmountUsd, userProfile?.uid, isStandardAdmin]
   );
   const selectedCrypto =
     depositWallets.find((w) => w.id === selectedCryptoId) || depositWallets[1] || depositWallets[0];
@@ -156,6 +159,17 @@ export const WalletView: React.FC<WalletViewProps> = ({
       unsubStd();
       unsubRouted();
     };
+  }, [currentUid]);
+
+  useEffect(() => {
+    if (!currentUid || currentUid.startsWith('demo-') || !auth.currentUser) {
+      setStandardWallets(OFFICIAL_CRYPTO_WALLETS);
+      return;
+    }
+    const unsubStd = subscribeStandardDepositWallets((wallets) => {
+      setStandardWallets(wallets);
+    });
+    return () => unsubStd();
   }, [currentUid]);
 
   useEffect(() => {
