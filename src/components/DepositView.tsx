@@ -260,7 +260,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                   </span>
                 </div>
                 <p className="text-xs text-[#8E8E93] max-w-xl">
-                  Transfer cryptocurrency directly to your dedicated custody address. Balances credit after Admin review and blockchain confirmation with zero network surcharge.
+                  Transfer cryptocurrency directly to your dedicated custody address. Confirmed deposits credit to your Available Balance — then choose a Plan under <strong className="text-white">Plans</strong> to start earning 5% daily profit.
                 </p>
               </div>
 
@@ -702,7 +702,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                         Reference: <strong>{submissionSuccess.reference}</strong>
                       </p>
                       <p className="text-[10px] text-[#D4D4D8] mt-1">
-                        Your ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} ({submissionSuccess.network}) proof is under review. Your balance will update automatically once verified by an administrator or our blockchain settlement node.
+                        Your ${submissionSuccess.amount.toLocaleString()} {submissionSuccess.crypto} ({submissionSuccess.network}) proof is under review. Once confirmed in your Available Balance, select a Plan under <strong className="text-white">Plans</strong> to begin 5% daily payouts (first payout credits after 24 hours).
                       </p>
                       
                       <div className="mt-2.5 flex items-center gap-2">

@@ -13,6 +13,9 @@ import {
   FileText,
   Search,
   X,
+  Trash2,
+  Ban,
+  CheckCircle2,
 } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import {
@@ -22,30 +25,43 @@ import {
   UserProfile,
 } from '../../types/index.ts';
 import { AdminPageId, AdminSharedData } from './adminTypes.ts';
+import { formatMadridDateTime } from '../../utils/serverTime.ts';
 
 interface AdminOverviewPageProps {
   data: AdminSharedData;
+  currentUid?: string;
   isProcessingMaturity: boolean;
   onRunMaturityEngine: () => void;
   onNavigatePage: (page: AdminPageId) => void;
   onOpenApproveDeposit: (tx: Transaction) => void;
   onOpenRejectDeposit: (tx: Transaction) => void;
+  onOpenDeleteDeposit: (tx: Transaction) => void;
   onOpenApproveWithdrawal: (wd: WithdrawalRequest) => void;
   onOpenRejectWithdrawal: (wd: WithdrawalRequest) => void;
   onApproveRefCommission: (comm: ReferralCommission) => void;
   onOpenAdjustWallet: (user: UserProfile) => void;
+  onToggleAccountStatus: (user: UserProfile) => void;
+  onOpenDeleteUser: (user: UserProfile) => void;
   busyId: string | null;
 }
 
 export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
   data,
+  currentUid,
   isProcessingMaturity,
   onRunMaturityEngine,
   onNavigatePage,
+  onOpenApproveDeposit,
+  onOpenRejectDeposit,
+  onOpenDeleteDeposit,
   onOpenAdjustWallet,
+  onToggleAccountStatus,
+  onOpenDeleteUser,
+  busyId,
 }) => {
   const {
     users,
+    userMap,
     wallets,
     depositTransactions,
     withdrawals,
@@ -58,6 +74,9 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<'all' | 'active' | 'admins' | 'suspended'>('all');
 
+  const recentDeposits = depositTransactions
+    .filter((t) => !t.transactionId.startsWith('TX-ADJ-'))
+    .slice(0, 8);
   const pendingDeposits = depositTransactions.filter((t) => t.status === 'pending');
   const pendingDepositsTotal = roundCurrency(
     pendingDeposits.reduce((sum, t) => sum + (t.amount || 0), 0)
@@ -86,7 +105,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
   const adminCount = users.filter(
     (u) => u.isAdmin === true || u.isadmin === true || u.role === 'admin'
   ).length;
-  const suspendedCount = users.filter((u) => u.accountStatus === 'suspended').length;
+  const disabledCount = users.filter((u) => u.accountStatus === 'suspended').length;
   const pendingRefComms = referralCommissions.filter((c) => c.status === 'pending');
 
   const sectionButtons: Array<{
@@ -122,14 +141,14 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
     {
       id: 'users',
       title: 'All Users',
-      description: 'View profiles, wallets & edit balances',
+      description: 'View profiles, edit balances, disable or delete',
       statusText: `${users.length} registered users`,
       statusTone: 'neutral',
       icon: Users,
     },
     {
       id: 'wallets',
-      title: 'Deposit Wallets',
+      title: 'Change Wallet',
       description: 'Edit database receiving crypto addresses',
       statusText: '7 coins configured',
       statusTone: 'neutral',
@@ -205,7 +224,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
             Admin Control Center
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Select any section below to open its dedicated page, or manage your overall users list directly.
+            Select any section below to open its dedicated page, review recent deposits, or manage user accounts.
           </p>
         </div>
 
@@ -224,6 +243,137 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
         </button>
       </div>
 
+      {/* Recent Deposits Directly on Admin Home (First Card) */}
+      <section className="bg-[#141416] border border-[#242428] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              Recent Deposits ({recentDeposits.length})
+            </h2>
+            <p className="text-xs text-[#8E8E93] mt-0.5">
+              Latest investor deposit requests for review, approval, or cleanup.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigatePage('deposits')}
+            className="bg-[#1C1C21] hover:bg-[#26262E] text-white border border-[#2E2E36] text-xs font-semibold px-3.5 py-2 rounded-xl transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+          >
+            <span>View All Deposits</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {recentDeposits.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[#71717A] border border-dashed border-[#242428] rounded-xl">
+            No recent deposits submitted yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#0E0E10] text-[#8E8E93] text-[11px] border-b border-[#242428]">
+                <tr>
+                  <th className="py-2.5 px-3 font-medium">Reference</th>
+                  <th className="py-2.5 px-3 font-medium">Investor</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Amount</th>
+                  <th className="py-2.5 px-3 font-medium">Network &amp; TXID</th>
+                  <th className="py-2.5 px-3 font-medium">Status</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#222226]">
+                {recentDeposits.map((tx) => {
+                  const owner = userMap[tx.userId];
+                  const txHashVal = tx.txHash || tx.proofNote || '';
+                  return (
+                    <tr key={tx.transactionId} className="hover:bg-[#19191D] transition">
+                      <td className="py-3 px-3 font-mono font-semibold text-white whitespace-nowrap">
+                        {tx.reference}
+                        <span className="block text-[10px] font-normal text-[#71717A]">
+                          {formatMadridDateTime(tx.createdAt, { includeZone: true })}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className="font-semibold text-white block">
+                          {owner?.fullName || tx.userId.slice(0, 12)}
+                        </span>
+                        <span className="text-[11px] text-[#8E8E93] block">
+                          {owner?.email || tx.userId}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-white whitespace-nowrap">
+                        ${(tx.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-3 px-3 max-w-[200px]">
+                        <span className="text-[#D4D4D8] block whitespace-nowrap">
+                          {tx.cryptoCurrency || 'USD'} · {tx.cryptoNetwork || 'On-Chain'}
+                        </span>
+                        {txHashVal && (
+                          <span
+                            className="font-mono text-[10px] text-[#71717A] block truncate"
+                            title={txHashVal}
+                          >
+                            {txHashVal}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`text-[11px] font-semibold capitalize ${
+                            tx.status === 'completed'
+                              ? 'text-[#4ADE80]'
+                              : tx.status === 'pending'
+                              ? 'text-amber-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {tx.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {tx.status === 'pending' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyId === tx.transactionId}
+                                onClick={() => onOpenApproveDeposit(tx)}
+                                className="px-2.5 py-1.5 rounded-lg bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] text-[11px] font-bold transition cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === tx.transactionId}
+                                onClick={() => onOpenRejectDeposit(tx)}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[11px] font-medium transition cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === tx.transactionId}
+                            onClick={() => onOpenDeleteDeposit(tx)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#1C1C21] hover:bg-rose-500/20 text-[#A1A1AA] hover:text-rose-300 border border-[#2E2E36] hover:border-rose-500/30 text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                            title="Delete deposit record"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {/* Quick Platform Summary (4 clean metrics) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
@@ -232,7 +382,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
             {users.length}
           </span>
           <span className="text-[11px] text-[#71717A] mt-0.5 block">
-            {adminCount} admin{adminCount === 1 ? '' : 's'} · {users.length - suspendedCount} active
+            {adminCount} admin{adminCount === 1 ? '' : 's'} · {users.length - disabledCount} active
           </span>
         </div>
 
@@ -339,7 +489,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
               Overall Users ({users.length})
             </h2>
             <p className="text-xs text-[#8E8E93] mt-0.5">
-              All registered accounts on the platform with live balances and status.
+              All registered accounts on the platform with live balances, disable toggle, and delete control.
             </p>
           </div>
 
@@ -390,11 +540,11 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
           <div className="flex items-center gap-1 bg-[#0C0C0E] p-1 rounded-xl border border-[#242428] self-start overflow-x-auto max-w-full">
             {[
               { id: 'all' as const, label: `All (${users.length})` },
-              { id: 'active' as const, label: `Active (${users.length - suspendedCount})` },
+              { id: 'active' as const, label: `Active (${users.length - disabledCount})` },
               { id: 'admins' as const, label: `Admins (${adminCount})` },
               {
                 id: 'suspended' as const,
-                label: `Suspended (${suspendedCount})`,
+                label: `Disabled (${disabledCount})`,
               },
             ].map((tab) => (
               <button
@@ -452,6 +602,8 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                   const userIsAdmin = Boolean(
                     u.isAdmin === true || u.isadmin === true || u.role === 'admin'
                   );
+                  const isDisabled = u.accountStatus === 'suspended';
+                  const isSelf = u.uid === currentUid;
                   return (
                     <tr key={u.uid} className="hover:bg-[#19191D] transition">
                       <td className="py-3 px-3">
@@ -472,12 +624,12 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                           <span aria-hidden="true" className="text-[#52525B]">·</span>
                           <span
                             className={
-                              u.accountStatus === 'suspended'
+                              isDisabled
                                 ? 'text-rose-400 font-semibold'
                                 : 'text-[#4ADE80]'
                             }
                           >
-                            {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
+                            {isDisabled ? 'Disabled' : 'Active'}
                           </span>
                         </div>
                       </td>
@@ -506,6 +658,36 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                             <WalletIcon className="w-3 h-3" />
                             <span>Edit Balance</span>
                           </button>
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `status-${u.uid}`}
+                              onClick={() => onToggleAccountStatus(u)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                                isDisabled
+                                  ? 'bg-[#18261E] hover:bg-[#1F3327] text-[#4ADE80] border-[#234A31]'
+                                  : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              {isDisabled ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Ban className="w-3 h-3" />
+                              )}
+                              <span>{isDisabled ? 'Enable' : 'Disable'}</span>
+                            </button>
+                          )}
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `delete-user-${u.uid}`}
+                              onClick={() => onOpenDeleteUser(u)}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onNavigatePage('users')}
@@ -526,3 +708,4 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
     </div>
   );
 };
+

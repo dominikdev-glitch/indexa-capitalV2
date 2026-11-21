@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Search, X, Play, RefreshCw } from 'lucide-react';
-import { roundCurrency } from '../../services/financialEngine.ts';
+import {
+  roundCurrency,
+  computeLivePlanTelemetry,
+  formatCountdownDuration,
+} from '../../services/financialEngine.ts';
 import { Investment } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
+import { formatMadridDateTime, getServerNowMs } from '../../utils/serverTime.ts';
 
 interface AdminSettlementsPageProps {
   data: AdminSharedData;
@@ -24,9 +29,19 @@ export const AdminSettlementsPage: React.FC<AdminSettlementsPageProps> = ({
   const { allInvestments, userMap } = data;
   const [filter, setFilter] = useState<'active' | 'matured' | 'all'>('active');
   const [search, setSearch] = useState('');
+  const [nowMs, setNowMs] = useState(() => getServerNowMs());
 
   const activeList = allInvestments.filter((i) => i.status === 'active');
   const maturedList = allInvestments.filter((i) => i.status === 'matured');
+
+  useEffect(() => {
+    if (activeList.length === 0) return;
+    setNowMs(getServerNowMs());
+    const id = window.setInterval(() => {
+      setNowMs(getServerNowMs());
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [activeList.length]);
   const activePrincipal = activeList.reduce((sum, i) => sum + (i.principal || 0), 0);
   const dailyLiability = activeList.reduce(
     (sum, i) => sum + (i.dailyProfit || roundCurrency(i.principal * ((i.dailyRate || 5) / 100))),
@@ -184,6 +199,7 @@ export const AdminSettlementsPage: React.FC<AdminSettlementsPageProps> = ({
                   <th className="py-2.5 px-3 font-medium text-right">Principal</th>
                   <th className="py-2.5 px-3 font-medium text-right">Daily Return</th>
                   <th className="py-2.5 px-3 font-medium">Cycle Progress</th>
+                  <th className="py-2.5 px-3 font-medium">Next Cycle</th>
                   <th className="py-2.5 px-3 font-medium">Status</th>
                   <th className="py-2.5 px-3 font-medium text-right">Operations</th>
                 </tr>
@@ -194,6 +210,7 @@ export const AdminSettlementsPage: React.FC<AdminSettlementsPageProps> = ({
                   const completed = inv.payoutsCompleted || 0;
                   const pct = Math.min(100, Math.round((completed / Math.max(1, inv.cyclesTotal)) * 100));
                   const dailyAmt = inv.dailyProfit || roundCurrency(inv.principal * ((inv.dailyRate || 5) / 100));
+                  const telemetry = computeLivePlanTelemetry(inv, nowMs);
                   return (
                     <tr key={inv.investmentId} className="hover:bg-[#19191D] transition">
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -212,7 +229,7 @@ export const AdminSettlementsPage: React.FC<AdminSettlementsPageProps> = ({
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-[#4ADE80] whitespace-nowrap">
                         +${dailyAmt.toLocaleString()}
                       </td>
-                      <td className="py-3 px-3 min-w-[150px]">
+                      <td className="py-3 px-3 min-w-[140px]">
                         <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#D4D4D8] mb-1">
                           <span>{completed} / {inv.cyclesTotal}</span>
                           <span>{pct}%</span>
@@ -223,6 +240,29 @@ export const AdminSettlementsPage: React.FC<AdminSettlementsPageProps> = ({
                             style={{ width: `${pct}%` }}
                           />
                         </div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-mono tabular-nums">
+                        {inv.status !== 'active' ? (
+                          <span className="text-[11px] text-[#71717A]">Matured</span>
+                        ) : telemetry.isDueNow ? (
+                          <div>
+                            <span className="text-[11px] font-semibold text-amber-400 block">
+                              Due now
+                            </span>
+                            <span className="text-[10px] text-[#71717A] block">
+                              Ready to credit
+                            </span>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="text-[11px] font-semibold text-white block">
+                              {formatCountdownDuration(telemetry.msUntilNextPayout)}
+                            </span>
+                            <span className="text-[10px] text-[#71717A] block">
+                              {formatMadridDateTime(telemetry.nextPayoutMs, { includeZone: false })}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span

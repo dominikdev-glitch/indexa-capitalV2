@@ -18,7 +18,7 @@ import {
   formatCountdownDuration,
   syncDueUserInvestments,
 } from '../services/financialEngine.ts';
-import { formatMadridDate } from '../utils/serverTime.ts';
+import { formatMadridDate, getServerNowMs } from '../utils/serverTime.ts';
 
 interface InvestmentsViewProps {
   onOpenInvest: () => void;
@@ -35,7 +35,7 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
   const [selectedInvestment, setSelectedInvestment] = useState<Investment | null>(null);
   const [isClaiming, setIsClaiming] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getServerNowMs());
   const lastSyncAttemptRef = useRef(0);
 
   const currentUid = userProfile?.uid;
@@ -80,9 +80,9 @@ export const InvestmentsView: React.FC<InvestmentsViewProps> = ({
 
   useEffect(() => {
     if (activeInvestments.length === 0) return;
-    setNowMs(Date.now());
+    setNowMs(getServerNowMs());
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
+      setNowMs(getServerNowMs());
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeInvestments.length]);

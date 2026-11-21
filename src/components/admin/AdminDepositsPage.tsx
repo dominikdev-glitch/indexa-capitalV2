@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, X, Copy, Check } from 'lucide-react';
+import { Search, X, Copy, Check, Trash2 } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { Transaction } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
@@ -12,6 +12,7 @@ interface AdminDepositsPageProps {
   onCopy: (key: string, value: string) => void;
   onOpenApprove: (tx: Transaction) => void;
   onOpenReject: (tx: Transaction) => void;
+  onOpenDelete: (tx: Transaction) => void;
 }
 
 export const AdminDepositsPage: React.FC<AdminDepositsPageProps> = ({
@@ -21,6 +22,7 @@ export const AdminDepositsPage: React.FC<AdminDepositsPageProps> = ({
   onCopy,
   onOpenApprove,
   onOpenReject,
+  onOpenDelete,
 }) => {
   const { depositTransactions, userMap } = data;
   const [filter, setFilter] = useState<'pending' | 'completed' | 'rejected' | 'all'>('pending');
@@ -237,28 +239,40 @@ export const AdminDepositsPage: React.FC<AdminDepositsPageProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap">
-                        {tx.status === 'pending' ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={busyId === tx.transactionId}
-                              onClick={() => onOpenApprove(tx)}
-                              className="px-3 py-1.5 rounded-lg bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] text-[11px] font-bold transition cursor-pointer"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busyId === tx.transactionId}
-                              onClick={() => onOpenReject(tx)}
-                              className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[11px] font-medium transition cursor-pointer"
-                            >
-                              Decline
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-[#71717A]">Reviewed</span>
-                        )}
+                        <div className="inline-flex items-center gap-1.5">
+                          {tx.status === 'pending' ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyId === tx.transactionId}
+                                onClick={() => onOpenApprove(tx)}
+                                className="px-3 py-1.5 rounded-lg bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] text-[11px] font-bold transition cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId === tx.transactionId}
+                                onClick={() => onOpenReject(tx)}
+                                className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[11px] font-medium transition cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-[#71717A] mr-1">Reviewed</span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyId === tx.transactionId}
+                            onClick={() => onOpenDelete(tx)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#1C1C21] hover:bg-rose-500/20 text-[#A1A1AA] hover:text-rose-300 border border-[#2E2E36] hover:border-rose-500/30 text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                            title="Delete deposit record"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

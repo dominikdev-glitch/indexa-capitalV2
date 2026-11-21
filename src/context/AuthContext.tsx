@@ -53,6 +53,17 @@ import {
   isSystemExcludedEmail,
   savePendingReferralCode,
 } from '../utils/referral.ts';
+import { syncServerClockOffset } from '../utils/serverTime.ts';
+
+function normalizeWalletNumbers(w: Wallet): Wallet {
+  return {
+    ...w,
+    availableBalance: Number(w.availableBalance || 0),
+    reservedBalance: Number(w.reservedBalance || 0),
+    totalDeposited: Number(w.totalDeposited || 0),
+    totalWithdrawn: Number(w.totalWithdrawn || 0),
+  };
+}
 
 interface AuthContextType {
   firebaseUser: FirebaseUser | null;
@@ -65,6 +76,7 @@ interface AuthContextType {
   loading: boolean;
   isAdmin: boolean;
   hasDirectoryScope: boolean;
+  isAccountDeleted: boolean;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (params: {
@@ -137,11 +149,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [depositWalletMeta, setDepositWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [isAccountDeleted, setIsAccountDeleted] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Verify Firestore connectivity on boot
+  // Verify Firestore connectivity & synchronize server clock offset on boot
   useEffect(() => {
     testConnection().catch(() => {});
+    syncServerClockOffset().catch(() => {});
   }, []);
 
   // Sync Firebase Auth State & bootstrap Firestore user/wallet
@@ -151,9 +165,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (user) {
         try {
+          const isRootAccount = isSystemExcludedEmail(user.email);
+          if (!isRootAccount) {
+            const deletedSnap = await getDoc(doc(db, 'deletedUsers', user.uid)).catch(() => null);
+            if (deletedSnap && deletedSnap.exists()) {
+              setIsAccountDeleted(true);
+              setUserProfile(null);
+              setHasAdminDoc(false);
+              setWallet(null);
+              setNotifications([]);
+              setLoading(false);
+              return;
+            }
+          }
+          setIsAccountDeleted(false);
+
           const userDocRef = doc(db, 'users', user.uid);
           const userSnap = await getDoc(userDocRef);
-          const isRootAccount = isSystemExcludedEmail(user.email);
           const pendingName = localStorage.getItem(PENDING_SIGNUP_NAME_KEY);
           const pendingReferralCode = getPendingReferralCode() || extractReferralCodeFromUrl();
 
@@ -174,6 +202,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 investorTier: 'standard',
               };
             }
+            syncUserReferralAttribution({
+              userId: user.uid,
+              fullName: profile.fullName,
+              email: profile.email || user.email || '',
+              existingProfile: userSnap.exists() ? profile : null,
+              pendingReferralCode: null,
+            }).catch(() => {});
           } else if (!userSnap.exists()) {
             const resolvedName =
               user.displayName?.trim() ||
@@ -255,7 +290,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const wSnap = await getDoc(doc(db, 'wallets', user.uid)).catch(() => null);
             setWallet(
               wSnap && wSnap.exists()
-                ? (wSnap.data() as Wallet)
+                ? normalizeWalletNumbers(wSnap.data() as Wallet)
                 : {
                     userId: user.uid,
                     currency: 'USD',
@@ -268,7 +303,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             );
           } else {
             const userWallet = await getOrCreateWallet(user.uid);
-            setWallet(userWallet);
+            setWallet(normalizeWalletNumbers(userWallet));
           }
           recordUserActivity(user.uid);
           try {
@@ -280,6 +315,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           console.error('Error initializing authenticated user profile:', error);
         }
       } else {
+        setIsAccountDeleted(false);
         setUserProfile(null);
         setHasAdminDoc(false);
         setWallet(null);
@@ -299,10 +335,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, []);
 
-  // Listen to User Profile & Admin record in real-time so Firestore `isAdmin` toggles apply immediately
+  // Listen to User Profile, Admin record & deletedUsers tombstone in real-time
   useEffect(() => {
     const currentUid = firebaseUser?.uid;
     if (!currentUid) return;
+    const isRootAccount = isSystemExcludedEmail(firebaseUser?.email);
 
     const unsubUser = onSnapshot(
       doc(db, 'users', currentUid),
@@ -331,11 +368,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    const unsubDeleted = isRootAccount
+      ? () => {}
+      : onSnapshot(
+          doc(db, 'deletedUsers', currentUid),
+          (docSnap) => {
+            if (docSnap.exists()) {
+              setIsAccountDeleted(true);
+              setUserProfile(null);
+              setHasAdminDoc(false);
+              setWallet(null);
+            } else {
+              setIsAccountDeleted(false);
+            }
+          },
+          () => {
+            // Ignore read notices
+          }
+        );
+
     return () => {
       unsubUser();
       unsubAdmin();
+      unsubDeleted();
     };
-  }, [firebaseUser?.uid]);
+  }, [firebaseUser?.uid, firebaseUser?.email]);
 
   // Listen to Wallet live updates for authenticated user
   useEffect(() => {
@@ -347,7 +404,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       walletRef,
       (docSnap) => {
         if (docSnap.exists()) {
-          setWallet(docSnap.data() as Wallet);
+          setWallet(normalizeWalletNumbers(docSnap.data() as Wallet));
         }
       },
       (error) => {
@@ -423,7 +480,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sync official plans and process due/legacy schedules automatically when an admin signs in
   useEffect(() => {
     const adminUid = firebaseUser?.uid;
-    if (!adminUid || !isAdmin) return;
+    if (!adminUid || !isAdmin || isAccountDeleted || userProfile?.accountStatus === 'suspended') return;
     const settlementActor = hasDirectoryScope ? 'SYSTEM_SETTLEMENT' : adminUid;
     initializeDefaultPlans().catch(() => {});
     processMaturedInvestments(settlementActor).catch(() => {});
@@ -431,12 +488,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       processMaturedInvestments(settlementActor).catch(() => {});
     }, 5 * 60 * 1000);
     return () => window.clearInterval(adminInterval);
-  }, [firebaseUser?.uid, isAdmin, hasDirectoryScope]);
+  }, [firebaseUser?.uid, isAdmin, hasDirectoryScope, isAccountDeleted, userProfile?.accountStatus]);
 
   // Background 24-hour payout calculation & settlement engine for active user plans
   useEffect(() => {
     const currentUid = firebaseUser?.uid;
-    if (!currentUid) return;
+    if (!currentUid || isAccountDeleted || userProfile?.accountStatus === 'suspended') return;
 
     let cancelled = false;
     const runSync = async () => {
@@ -479,7 +536,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [firebaseUser?.uid]);
+  }, [firebaseUser?.uid, isAccountDeleted, userProfile?.accountStatus]);
 
   const signInWithGoogle = async () => {
     googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -529,6 +586,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Ignore
     }
     await signOut(auth);
+    setIsAccountDeleted(false);
     setFirebaseUser(null);
     setUserProfile(null);
     setHasAdminDoc(false);
@@ -573,7 +631,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentUid = firebaseUser?.uid;
     if (currentUid) {
       const w = await getOrCreateWallet(currentUid);
-      setWallet(w);
+      setWallet(normalizeWalletNumbers(w));
     }
   };
 
@@ -654,6 +712,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         isAdmin,
         hasDirectoryScope,
+        isAccountDeleted,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,

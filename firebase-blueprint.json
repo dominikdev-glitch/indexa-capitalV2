@@ -272,6 +272,18 @@
         "completedAt": { "type": "string" }
       },
       "required": ["transactionId", "userId", "type", "amount", "currency", "status", "reference", "txHash", "createdAt"]
+    },
+    "DeletedUser": {
+      "title": "DeletedUser",
+      "description": "Tombstone record for accounts deleted by an administrator",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 150 },
+        "deletedAt": { "type": "string", "maxLength": 64 },
+        "deletedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "deletedAt"]
     }
   },
   "firestore": {
@@ -334,6 +346,10 @@
     "/depositTickets/{ticketId}": {
       "schema": "DepositTicket",
       "description": "Routed deposit verification tickets"
+    },
+    "/deletedUsers/{userId}": {
+      "schema": "DeletedUser",
+      "description": "Tombstone records preventing deleted accounts from auto-recreating profiles"
     }
   }
 }

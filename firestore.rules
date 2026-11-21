@@ -81,17 +81,17 @@ service cloud.firestore {
         invBefore.status == 'active' &&
         invBefore.nextPayoutAt is timestamp &&
         request.time >= invBefore.nextPayoutAt &&
-        invAfter.payoutsCompleted == invBefore.payoutsCompleted + 1 &&
+        invAfter.payoutsCompleted == invBefore.get('payoutsCompleted', 0) + 1 &&
         invAfter.nextPayoutAt >= invBefore.nextPayoutAt + duration.value(24, 'h') &&
-        incoming().totalDeposited == existing().totalDeposited &&
-        incoming().totalWithdrawn == existing().totalWithdrawn &&
+        incoming().get('totalDeposited', 0) == existing().get('totalDeposited', 0) &&
+        incoming().get('totalWithdrawn', 0) == existing().get('totalWithdrawn', 0) &&
         (
           (invAfter.status == 'active' &&
-           incoming().availableBalance <= existing().availableBalance + invBefore.dailyProfit + 0.02 &&
-           incoming().reservedBalance == existing().reservedBalance) ||
+           incoming().availableBalance <= existing().get('availableBalance', 0) + invBefore.get('dailyProfit', invBefore.principal * invBefore.get('dailyRate', 5) / 100.0) + 0.02 &&
+           incoming().reservedBalance == existing().get('reservedBalance', 0)) ||
           (invAfter.status == 'matured' &&
-           incoming().availableBalance <= existing().availableBalance + invBefore.dailyProfit + invBefore.principal + 0.02 &&
-           incoming().reservedBalance >= existing().reservedBalance - invBefore.principal - 0.02 &&
+           incoming().availableBalance <= existing().get('availableBalance', 0) + invBefore.get('dailyProfit', invBefore.principal * invBefore.get('dailyRate', 5) / 100.0) + invBefore.principal + 0.02 &&
+           incoming().reservedBalance >= existing().get('reservedBalance', 0) - invBefore.principal - 0.02 &&
            incoming().reservedBalance >= 0)
         );
     }
@@ -101,10 +101,10 @@ service cloud.firestore {
         invBefore.status == 'active' &&
         invBefore.nextPayoutAt is timestamp &&
         request.time >= invBefore.nextPayoutAt &&
-        invAfter.payoutsCompleted == invBefore.payoutsCompleted + 1 &&
+        invAfter.payoutsCompleted == invBefore.get('payoutsCompleted', 0) + 1 &&
         (
-          (invAfter.status == 'active' && amt <= invBefore.dailyProfit + 0.02) ||
-          (invAfter.status == 'matured' && amt <= invBefore.dailyProfit + invBefore.principal + 0.02)
+          (invAfter.status == 'active' && amt <= invBefore.get('dailyProfit', invBefore.principal * invBefore.get('dailyRate', 5) / 100.0) + 0.02) ||
+          (invAfter.status == 'matured' && amt <= invBefore.get('dailyProfit', invBefore.principal * invBefore.get('dailyRate', 5) / 100.0) + invBefore.principal + 0.02)
         );
     }
 
@@ -181,12 +181,12 @@ service cloud.firestore {
           incoming().availableBalance is number &&
           incoming().reservedBalance is number &&
           incoming().availableBalance >= 0 &&
-          incoming().totalDeposited == existing().totalDeposited &&
-          incoming().totalWithdrawn == existing().totalWithdrawn && (
+          incoming().get('totalDeposited', 0) == existing().get('totalDeposited', 0) &&
+          incoming().get('totalWithdrawn', 0) == existing().get('totalWithdrawn', 0) && (
             (
-              incoming().availableBalance < existing().availableBalance &&
-              incoming().reservedBalance >= existing().reservedBalance &&
-              (incoming().reservedBalance - existing().reservedBalance) <= (existing().availableBalance - incoming().availableBalance) + 0.02
+              incoming().availableBalance < existing().get('availableBalance', 0) &&
+              incoming().reservedBalance >= existing().get('reservedBalance', 0) &&
+              (incoming().reservedBalance - existing().get('reservedBalance', 0)) <= (existing().get('availableBalance', 0) - incoming().availableBalance) + 0.02
             ) || (
               isValidId(incoming().get('lastSettledInvestmentId', '')) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['availableBalance', 'reservedBalance', 'updatedAt', 'lastSettledInvestmentId']) &&
@@ -261,15 +261,15 @@ service cloud.firestore {
           existing().status == 'active' &&
           existing().nextPayoutAt is timestamp &&
           request.time >= existing().nextPayoutAt &&
-          existing().payoutsCompleted < existing().cyclesTotal &&
+          existing().get('payoutsCompleted', 0) < existing().cyclesTotal &&
           incoming().userId == existing().userId &&
           incoming().planId == existing().planId &&
           incoming().principal == existing().principal &&
           incoming().dailyRate == existing().dailyRate &&
-          incoming().dailyProfit == existing().dailyProfit &&
+          incoming().get('dailyProfit', incoming().principal * incoming().dailyRate / 100.0) == existing().get('dailyProfit', existing().principal * existing().dailyRate / 100.0) &&
           incoming().cyclesTotal == existing().cyclesTotal &&
-          incoming().payoutsCompleted == existing().payoutsCompleted + 1 &&
-          incoming().accruedReturns <= existing().accruedReturns + existing().dailyProfit + 0.02 &&
+          incoming().payoutsCompleted == existing().get('payoutsCompleted', 0) + 1 &&
+          incoming().accruedReturns <= existing().get('accruedReturns', 0) + existing().get('dailyProfit', existing().principal * existing().dailyRate / 100.0) + 0.02 &&
           incoming().nextPayoutAt is timestamp &&
           incoming().nextPayoutAt >= existing().nextPayoutAt + duration.value(24, 'h') &&
           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -314,7 +314,7 @@ service cloud.firestore {
         )
       );
       allow update: if isAdmin();
-      allow delete: if isRootOwner();
+      allow delete: if isAdmin();
     }
 
     // Ledger Entries Collection - Double-entry Immutable Ledger
@@ -507,6 +507,19 @@ service cloud.firestore {
         )
       );
       allow update, delete: if isRootOwner();
+    }
+
+    // Tombstone records for admin-deleted user accounts
+    match /deletedUsers/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isSignedIn() && isValidId(userId) && isAdmin() &&
+        userId != 'rfpW6QvdyKZwmafkkD0LpOTAKQs1' &&
+        incoming().keys().hasAll(['uid', 'deletedAt']) &&
+        incoming().uid == userId &&
+        incoming().deletedAt is string &&
+        incoming().deletedAt.size() <= 64;
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin() && userId != 'rfpW6QvdyKZwmafkkD0LpOTAKQs1';
     }
   }
 }

@@ -12,6 +12,7 @@ import {
   orderBy,
   onSnapshot,
   doc,
+  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
@@ -47,6 +48,8 @@ import {
   roundCurrency,
   initializeDefaultPlans,
   reconcileUnbalancedLedgerEntries,
+  deleteDepositTransactionByAdmin,
+  deleteUserAccountByAdmin,
 } from '../services/financialEngine.ts';
 import { isSystemExcludedEmail } from '../utils/referral.ts';
 import {
@@ -115,6 +118,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   const [adjustMode, setAdjustMode] = useState<'credit' | 'debit'>('credit');
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustReason, setAdjustReason] = useState('Treasury balance adjustment');
+
+  const [deleteUserModal, setDeleteUserModal] = useState<UserProfile | null>(null);
+  const [deleteDepositModal, setDeleteDepositModal] = useState<Transaction | null>(null);
 
   const [showCreatePlan, setShowCreatePlan] = useState(false);
   const [newPlanName, setNewPlanName] = useState('');
@@ -503,8 +509,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     notify(null, null);
     try {
       const res = await processMaturedInvestments(actorId);
+      const skippedNotice =
+        res.skippedCount > 0 ? ` (${res.skippedCount} skipped — check wallet records)` : '';
       notify(
-        `Settlement complete: ${res.settledCount} position(s) settled for $${res.totalSettledAmount.toLocaleString()}.`,
+        `Settlement complete: ${res.settledCount} position(s) settled for $${res.totalSettledAmount.toLocaleString()}.${skippedNotice}`,
         null
       );
     } catch (err: unknown) {
@@ -571,20 +579,70 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
 
   const handleToggleAccountStatus = async (u: UserProfile) => {
     if (u.uid === firebaseUser?.uid) {
-      notify(null, 'Cannot suspend the currently active admin session.');
+      notify(null, 'Cannot disable the currently active admin session.');
       return;
     }
     const nextStatus = u.accountStatus === 'suspended' ? 'active' : 'suspended';
     setBusyId(`status-${u.uid}`);
     notify(null, null);
     try {
+      const nowIso = new Date().toISOString();
       await updateDoc(doc(db, 'users', u.uid), {
         accountStatus: nextStatus,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       });
-      notify(`${u.fullName} account marked ${nextStatus}.`, null);
+      const logId = `LOG-STATUS-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+      await setDoc(doc(db, 'auditLogs', logId), {
+        logId,
+        actorId,
+        action: nextStatus === 'suspended' ? 'ADMIN_DISABLE_USER' : 'ADMIN_ENABLE_USER',
+        targetId: u.uid,
+        timestamp: nowIso,
+        metadata: JSON.stringify({ email: u.email, nextStatus }),
+      } as AuditLog).catch(() => {});
+      notify(
+        `${u.fullName} account ${nextStatus === 'suspended' ? 'disabled' : 'enabled'}.`,
+        null
+      );
     } catch (err: unknown) {
       notify(null, err instanceof Error ? err.message : 'Failed to update account status');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!deleteUserModal) return;
+    setBusyId(`delete-user-${deleteUserModal.uid}`);
+    notify(null, null);
+    try {
+      await deleteUserAccountByAdmin({
+        targetUserId: deleteUserModal.uid,
+        targetEmail: deleteUserModal.email,
+        actorId,
+      });
+      notify(`Deleted account ${deleteUserModal.fullName} (${deleteUserModal.email}).`, null);
+      setDeleteUserModal(null);
+    } catch (err: unknown) {
+      notify(null, err instanceof Error ? err.message : 'Failed to delete user account');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmDeleteDeposit = async () => {
+    if (!deleteDepositModal) return;
+    setBusyId(deleteDepositModal.transactionId);
+    notify(null, null);
+    try {
+      await deleteDepositTransactionByAdmin({
+        transactionId: deleteDepositModal.transactionId,
+        actorId,
+      });
+      notify(`Deleted deposit record ${deleteDepositModal.reference}.`, null);
+      setDeleteDepositModal(null);
+    } catch (err: unknown) {
+      notify(null, err instanceof Error ? err.message : 'Failed to delete deposit record');
     } finally {
       setBusyId(null);
     }
@@ -839,6 +897,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
         {currentPage === 'overview' && (
           <AdminOverviewPage
             data={sharedData}
+            currentUid={firebaseUser?.uid}
             isProcessingMaturity={isProcessingMaturity}
             onRunMaturityEngine={handleRunMaturityEngine}
             onNavigatePage={navigateAdminPage}
@@ -847,6 +906,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               setDepTxHashInput(tx.txHash || '');
             }}
             onOpenRejectDeposit={(tx) => setRejectDepModal(tx)}
+            onOpenDeleteDeposit={(tx) => setDeleteDepositModal(tx)}
             onOpenApproveWithdrawal={(wd) => {
               setApproveWdModal(wd);
               setWdTxHashInput('');
@@ -859,6 +919,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               setAdjustAmount('');
               setAdjustReason('Treasury balance credit');
             }}
+            onToggleAccountStatus={handleToggleAccountStatus}
+            onOpenDeleteUser={(u) => setDeleteUserModal(u)}
             busyId={busyId}
           />
         )}
@@ -874,6 +936,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               setDepTxHashInput(tx.txHash || '');
             }}
             onOpenReject={(tx) => setRejectDepModal(tx)}
+            onOpenDelete={(tx) => setDeleteDepositModal(tx)}
           />
         )}
 
@@ -915,6 +978,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             }}
             onToggleAdmin={handleToggleAdmin}
             onToggleAccountStatus={handleToggleAccountStatus}
+            onOpenDeleteUser={(u) => setDeleteUserModal(u)}
           />
         )}
 
@@ -952,6 +1016,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             busyId={busyId}
             onToggleAdmin={handleToggleAdmin}
             onToggleAccountStatus={handleToggleAccountStatus}
+            onOpenDeleteUser={(u) => setDeleteUserModal(u)}
           />
         )}
 
@@ -1321,6 +1386,74 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL: DELETE USER CONFIRMATION */}
+      {deleteUserModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl max-w-md w-full p-5 space-y-4">
+            <h3 className="text-base font-bold text-white">Delete User Account</h3>
+            <p className="text-xs text-[#8E8E93] leading-relaxed">
+              Are you sure you want to permanently remove{' '}
+              <strong className="text-white">{deleteUserModal.fullName}</strong> (
+              <span className="font-mono text-[#D4D4D8]">{deleteUserModal.email}</span>)? This deletes
+              their profile, wallet, investments, deposit/withdrawal requests, and blocks future sign-ins.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteUserModal(null)}
+                className="px-4 py-2 rounded-xl bg-[#1C1C21] text-[#D4D4D8] text-xs font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyId === `delete-user-${deleteUserModal.uid}`}
+                onClick={handleConfirmDeleteUser}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+              >
+                {busyId === `delete-user-${deleteUserModal.uid}` ? 'Deleting...' : 'Delete Account'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: DELETE DEPOSIT CONFIRMATION */}
+      {deleteDepositModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl max-w-md w-full p-5 space-y-4">
+            <h3 className="text-base font-bold text-white">Delete Deposit Record</h3>
+            <p className="text-xs text-[#8E8E93] leading-relaxed">
+              Delete deposit{' '}
+              <span className="font-mono text-white">{deleteDepositModal.reference}</span> ($
+              {(deleteDepositModal.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })})
+              for{' '}
+              <strong className="text-white">
+                {userMap[deleteDepositModal.userId]?.email || deleteDepositModal.userId}
+              </strong>
+              ? This removes the deposit record from the queue and history.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteDepositModal(null)}
+                className="px-4 py-2 rounded-xl bg-[#1C1C21] text-[#D4D4D8] text-xs font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyId === deleteDepositModal.transactionId}
+                onClick={handleConfirmDeleteDeposit}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+              >
+                {busyId === deleteDepositModal.transactionId ? 'Deleting...' : 'Delete Deposit'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

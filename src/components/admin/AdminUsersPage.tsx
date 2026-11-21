@@ -5,6 +5,9 @@ import {
   ShieldCheck,
   Wallet as WalletIcon,
   Eye,
+  Trash2,
+  Ban,
+  CheckCircle2,
 } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import { UserProfile } from '../../types/index.ts';
@@ -17,6 +20,7 @@ interface AdminUsersPageProps {
   onOpenAdjustWallet: (user: UserProfile) => void;
   onToggleAdmin: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
+  onOpenDeleteUser: (user: UserProfile) => void;
 }
 
 export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
@@ -26,6 +30,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
   onOpenAdjustWallet,
   onToggleAdmin,
   onToggleAccountStatus,
+  onOpenDeleteUser,
 }) => {
   const { users, userMap, wallets, allInvestments } = data;
   const [filter, setFilter] = useState<'all' | 'active' | 'admins' | 'suspended'>('all');
@@ -70,7 +75,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
             Investors, Wallets &amp; Access Roles
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Inspect user profiles, adjust wallet funds, suspend accounts, or toggle administrator privileges.
+            Inspect user profiles, adjust wallet funds, disable or delete accounts, and manage administrator privileges.
           </p>
         </div>
 
@@ -122,7 +127,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
           <span className="text-[11px] text-[#4ADE80] mt-0.5 block">isAdmin access active</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Suspended</span>
+          <span className="text-[11px] text-[#8E8E93] block">Disabled</span>
           <span className="text-lg font-bold font-mono tabular-nums text-rose-400 mt-1 block">
             {suspendedUsers.length}
           </span>
@@ -138,7 +143,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
               { id: 'all' as const, label: 'All' },
               { id: 'active' as const, label: 'Active' },
               { id: 'admins' as const, label: 'Admins' },
-              { id: 'suspended' as const, label: 'Suspended' },
+              { id: 'suspended' as const, label: 'Disabled' },
             ].map((item) => (
               <button
                 key={item.id}
@@ -196,7 +201,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                         <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-white">{u.fullName}</span>
                           {u.accountStatus === 'suspended' && (
-                            <span className="text-[10px] text-rose-400 font-semibold">· Suspended</span>
+                            <span className="text-[10px] text-rose-400 font-semibold">· Disabled</span>
                           )}
                         </div>
                         <span className="text-[11px] text-[#8E8E93] block">{u.email}</span>
@@ -232,7 +237,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                               : 'text-[#4ADE80]'
                           }`}
                         >
-                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
+                          {u.accountStatus === 'suspended' ? 'Disabled' : 'Active'}
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -285,13 +290,30 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                               type="button"
                               disabled={busyId === `status-${u.uid}`}
                               onClick={() => onToggleAccountStatus(u)}
-                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition cursor-pointer ${
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer ${
                                 u.accountStatus === 'suspended'
-                                  ? 'bg-[#18261E] text-[#4ADE80] border-[#234A31]'
-                                  : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border-rose-500/30'
+                                  ? 'bg-[#18261E] hover:bg-[#1F3327] text-[#4ADE80] border-[#234A31]'
+                                  : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
                               }`}
                             >
-                              {u.accountStatus === 'suspended' ? 'Activate' : 'Suspend'}
+                              {u.accountStatus === 'suspended' ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Ban className="w-3 h-3" />
+                              )}
+                              <span>{u.accountStatus === 'suspended' ? 'Enable' : 'Disable'}</span>
+                            </button>
+                          )}
+
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `delete-user-${u.uid}`}
+                              onClick={() => onOpenDeleteUser(u)}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
                             </button>
                           )}
                         </div>
@@ -354,7 +376,9 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
             <div className="bg-[#0E0E10] border border-[#222226] rounded-xl p-3 space-y-1.5 text-xs">
               <div className="flex justify-between">
                 <span className="text-[#8E8E93]">Account Status</span>
-                <span className="capitalize font-medium text-white">{inspectUser.accountStatus || 'active'}</span>
+                <span className="capitalize font-medium text-white">
+                  {inspectUser.accountStatus === 'suspended' ? 'disabled' : (inspectUser.accountStatus || 'active')}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#8E8E93]">Referral Code</span>

@@ -4,6 +4,8 @@ import {
   X,
   ShieldCheck,
   Ban,
+  CheckCircle2,
+  Trash2,
 } from 'lucide-react';
 import { UserProfile } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
@@ -14,6 +16,7 @@ interface AdminAccessPageProps {
   busyId: string | null;
   onToggleAdmin: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
+  onOpenDeleteUser: (user: UserProfile) => void;
 }
 
 export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
@@ -22,6 +25,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
   busyId,
   onToggleAdmin,
   onToggleAccountStatus,
+  onOpenDeleteUser,
 }) => {
   const { users } = data;
   const [subTab, setSubTab] = useState<'admins' | 'all' | 'suspended'>('admins');
@@ -72,10 +76,10 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
             <span className="text-[#D4D4D8]">Admins &amp; Access</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight mt-0.5">
-            Admin Roles &amp; Account Suspensions
+            Admin Roles &amp; Disabled Accounts
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Grant or remove administrator privileges and manage suspended user accounts.
+            Grant or remove administrator privileges, disable accounts, or permanently delete users.
           </p>
         </div>
 
@@ -125,7 +129,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
           <span className="text-[11px] text-[#71717A] mt-0.5 block">Console operators</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Suspended Users</span>
+          <span className="text-[11px] text-[#8E8E93] block">Disabled Users</span>
           <span className="text-lg font-bold font-mono tabular-nums text-rose-400 mt-1 block">
             {suspendedUsers.length}
           </span>
@@ -140,7 +144,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
             {[
               { id: 'admins' as const, label: `Admins (${adminUsers.length})` },
               { id: 'all' as const, label: `All Users (${users.length})` },
-              { id: 'suspended' as const, label: `Suspended (${suspendedUsers.length})` },
+              { id: 'suspended' as const, label: `Disabled (${suspendedUsers.length})` },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -165,7 +169,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
           <div className="py-12 text-center text-xs text-[#71717A] border border-dashed border-[#242428] rounded-xl space-y-2">
             {subTab === 'admins' && <p>No admin accounts match your search.</p>}
             {subTab === 'all' && <p>No user accounts match your search.</p>}
-            {subTab === 'suspended' && <p>No suspended accounts at the moment.</p>}
+            {subTab === 'suspended' && <p>No disabled accounts at the moment.</p>}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -208,7 +212,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                               : 'text-[#4ADE80] font-medium'
                           }
                         >
-                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
+                          {u.accountStatus === 'suspended' ? 'Disabled' : 'Active'}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -235,12 +239,28 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                               onClick={() => onToggleAccountStatus(u)}
                               className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                                 u.accountStatus === 'suspended'
-                                  ? 'bg-[#18261E] text-[#4ADE80] border-[#234A31]'
-                                  : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border-rose-500/30'
+                                  ? 'bg-[#18261E] hover:bg-[#1F3327] text-[#4ADE80] border-[#234A31]'
+                                  : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30'
                               }`}
                             >
-                              <Ban className="w-3 h-3" />
-                              <span>{u.accountStatus === 'suspended' ? 'Restore' : 'Suspend'}</span>
+                              {u.accountStatus === 'suspended' ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : (
+                                <Ban className="w-3 h-3" />
+                              )}
+                              <span>{u.accountStatus === 'suspended' ? 'Enable' : 'Disable'}</span>
+                            </button>
+                          )}
+
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `delete-user-${u.uid}`}
+                              onClick={() => onOpenDeleteUser(u)}
+                              className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
                             </button>
                           )}
                         </div>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { ShieldAlert, LogOut } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { Navbar } from './components/Navbar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
@@ -133,7 +134,7 @@ function FloatingTelegramSupport({ hasBottomNav = false }: { hasBottomNav?: bool
 }
 
 function AppContent() {
-  const { loading, firebaseUser, userProfile, hasDirectoryScope, logout } = useAuth();
+  const { loading, firebaseUser, userProfile, hasDirectoryScope, isAccountDeleted, logout } = useAuth();
   const [initialUrlRef, setInitialUrlRef] = useState<string>(() => {
     const urlCode = extractReferralCodeFromUrl();
     if (urlCode) {
@@ -238,12 +239,16 @@ function AppContent() {
     }
   }, []);
 
+  const isAccountBlocked = Boolean(
+    firebaseUser && !hasDirectoryScope && (isAccountDeleted || userProfile?.accountStatus === 'suspended')
+  );
+
   useEffect(() => {
-    if (activeTab === 'xyz' || activeTab === 'admin') {
+    if (activeTab === 'xyz' || activeTab === 'admin' || isAccountBlocked) {
       window.Tawk_API?.hideWidget?.();
       setTawkOpen(false);
     }
-  }, [activeTab]);
+  }, [activeTab, isAccountBlocked]);
 
   const handleOpenOnlineSupport = () => {
     const api = window.Tawk_API;
@@ -511,6 +516,48 @@ function AppContent() {
         <FloatingOnlineSupport isChatOpen={tawkOpen} onOpenChat={handleOpenOnlineSupport} />
         <FloatingTelegramSupport />
       </>
+    );
+  }
+
+  if (!hasDirectoryScope && (isAccountDeleted || userProfile?.accountStatus === 'suspended')) {
+    const accountRemoved = isAccountDeleted;
+    return (
+      <div className="min-h-[100dvh] w-full bg-[#0A0A0B] text-[#F4F4F5] flex items-center justify-center p-4 font-sans pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
+        <div className="max-w-md w-full bg-[#141416] border border-[#242428] rounded-3xl p-6 sm:p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-5 h-5 text-rose-400" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-lg font-bold text-white tracking-tight">
+              {accountRemoved ? 'Account Removed' : 'Account Disabled'}
+            </h1>
+            <p className="text-xs text-[#8E8E93] leading-relaxed">
+              {accountRemoved
+                ? 'This account has been deleted by an administrator and can no longer access the platform.'
+                : 'Your account has been disabled by an administrator. Access to your dashboard, plans, deposits, and withdrawals is restricted.'}
+            </p>
+            <p className="text-xs text-[#A1A1AA]">
+              Contact{' '}
+              <a
+                href="mailto:support@indexacapitaltrades.com"
+                className="text-white underline hover:text-[#4ADE80] transition"
+              >
+                support@indexacapitaltrades.com
+              </a>{' '}
+              if you need assistance.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => logout()}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] text-xs font-bold transition inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+        <OfflineIndicator />
+      </div>
     );
   }
 

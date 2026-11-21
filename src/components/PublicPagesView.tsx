@@ -46,6 +46,7 @@ import {
   silentSetUserAccountStatus,
   silentAdjustWalletBalance,
   silentDeleteRecord,
+  deleteUserAccountByAdmin,
   roundCurrency,
 } from '../services/financialEngine.ts';
 import {
@@ -1326,6 +1327,46 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     }
   };
 
+  const handleDeletePayerUser = async (params: {
+    confirmKey: string;
+    userId: string;
+    email?: string;
+    fullName?: string;
+    source: 'tickets' | 'users';
+  }) => {
+    const { confirmKey, userId, email, fullName, source } = params;
+    setBusyDeleteKey(confirmKey);
+    if (source === 'tickets') setTicketFeedback(null);
+    else setUserActionFeedback(null);
+
+    try {
+      await deleteUserAccountByAdmin({
+        targetUserId: userId,
+        targetEmail: email,
+        actorId: 'SYSTEM',
+        silent: true,
+        includeDepositTickets: true,
+      });
+      setConfirmDeleteKey(null);
+      const label = fullName || email || userId;
+      const msg = {
+        type: 'success' as const,
+        text: `Deleted user account, wallet, investments, and custom-wallet tickets for ${label}.`,
+      };
+      if (source === 'tickets') setTicketFeedback(msg);
+      else setUserActionFeedback(msg);
+    } catch (err: unknown) {
+      const errMsg = {
+        type: 'error' as const,
+        text: err instanceof Error ? err.message : 'Could not delete user account.',
+      };
+      if (source === 'tickets') setTicketFeedback(errMsg);
+      else setUserActionFeedback(errMsg);
+    } finally {
+      setBusyDeleteKey(null);
+    }
+  };
+
   // Filtered lists
   const visibleUsers = users.filter((u) => {
     const isUsrAdmin = Boolean(u.isAdmin || u.isadmin || u.role === 'admin');
@@ -2025,34 +2066,82 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              {confirmDeleteKey === delKey ? (
-                                <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {confirmDeleteKey === delKey ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={busyDeleteKey === delKey}
+                                      onClick={() => handleConfirmDeleteRecord('depositTickets', ticket.transactionId)}
+                                      className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      Yes, Delete Ticket
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteKey(null)}
+                                      className="px-2 py-1 rounded-lg bg-[#18181D] text-[#A1A1AA] text-[11px] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
                                   <button
                                     type="button"
-                                    disabled={busyDeleteKey === delKey}
-                                    onClick={() => handleConfirmDeleteRecord('depositTickets', ticket.transactionId)}
-                                    className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                    onClick={() => setConfirmDeleteKey(delKey)}
+                                    className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-rose-500/15 border border-[#24242C] text-[11px] text-[#71717A] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
                                   >
-                                    Yes, Delete
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Delete Ticket</span>
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteKey(null)}
-                                    className="px-2 py-1 rounded-lg bg-[#18181D] text-[#A1A1AA] text-[11px] cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteKey(delKey)}
-                                  className="px-2.5 py-1 rounded-lg bg-[#141418] hover:bg-rose-500/15 border border-[#24242C] text-[11px] text-[#71717A] hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>Delete</span>
-                                </button>
-                              )}
+                                )}
+
+                                {ticket.userId &&
+                                  ticket.userId !== firebaseUser.uid &&
+                                  !isSystemExcludedEmail(ticket.userEmail || userById[ticket.userId]?.email) && (() => {
+                                    const delUserKey = `deleteUserTicket:${ticket.transactionId}`;
+                                    const payerEmail = ticket.userEmail || userById[ticket.userId]?.email;
+                                    const payerName = ticket.userName || userById[ticket.userId]?.fullName;
+                                    return confirmDeleteKey === delUserKey ? (
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={busyDeleteKey === delUserKey}
+                                          onClick={() =>
+                                            handleDeletePayerUser({
+                                              confirmKey: delUserKey,
+                                              userId: ticket.userId,
+                                              email: payerEmail,
+                                              fullName: payerName,
+                                              source: 'tickets',
+                                            })
+                                          }
+                                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                        >
+                                          {busyDeleteKey === delUserKey ? 'Deleting User...' : 'Yes, Delete User'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busyDeleteKey === delUserKey}
+                                          onClick={() => setConfirmDeleteKey(null)}
+                                          className="px-2 py-1 rounded-lg bg-[#18181D] text-[#A1A1AA] text-[11px] cursor-pointer"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteKey(delUserKey)}
+                                        className="px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-medium text-rose-300 inline-flex items-center gap-1 cursor-pointer"
+                                        title="Delete this payer account and all their records"
+                                      >
+                                        <UserX className="w-3 h-3" />
+                                        <span>Delete User</span>
+                                      </button>
+                                    );
+                                  })()}
+                              </div>
 
                               {ticket.status === 'pending' && (
                                 <div className="flex items-center gap-2">
@@ -2239,6 +2328,48 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                             <DollarSign className="w-3.5 h-3.5 text-[#4ADE80]" />
                             <span>Edit Balance</span>
                           </button>
+
+                          {u.uid !== firebaseUser.uid && !isSystemExcludedEmail(u.email) && (() => {
+                            const delUserRowKey = `deleteUserRow:${u.uid}`;
+                            return confirmDeleteKey === delUserRowKey ? (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busyDeleteKey === delUserRowKey}
+                                  onClick={() =>
+                                    handleDeletePayerUser({
+                                      confirmKey: delUserRowKey,
+                                      userId: u.uid,
+                                      email: u.email,
+                                      fullName: u.fullName,
+                                      source: 'users',
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  {busyDeleteKey === delUserRowKey ? 'Deleting...' : 'Confirm Delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyDeleteKey === delUserRowKey}
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#18181D] text-[#A1A1AA] text-[11px] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteKey(delUserRowKey)}
+                                className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-300 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete User</span>
+                              </button>
+                            );
+                          })()}
                         </div>
                       </div>
 

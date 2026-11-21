@@ -21,7 +21,7 @@ import {
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { UserAvatar } from './AvatarIcons.tsx';
-import { formatMadridDate, useMadridServerClock } from '../utils/serverTime.ts';
+import { formatMadridDate, getServerNowMs, useMadridServerClock } from '../utils/serverTime.ts';
 
 interface DashboardViewProps {
   onOpenDeposit: () => void;
@@ -145,7 +145,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [planFilter, setPlanFilter] = useState<'all' | 'active' | 'matured'>('all');
   const [showBalance, setShowBalance] = useState(true);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => getServerNowMs());
   const lastSyncAttemptRef = useRef(0);
 
   const currentUid = userProfile?.uid;
@@ -178,9 +178,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // 1-second live telemetry ticker when active plans exist
   useEffect(() => {
     if (activeInvestments.length === 0) return;
-    setNowMs(Date.now());
+    setNowMs(getServerNowMs());
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
+      setNowMs(getServerNowMs());
     }, 1000);
     return () => window.clearInterval(timer);
   }, [activeInvestments.length]);
@@ -359,8 +359,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="bg-[#101012] border border-[#222226] p-3 rounded-2xl">
             <span className="text-[11px] text-[#71717A] block font-medium">Account Status</span>
-            <span className="text-sm font-semibold text-[#4ADE80] mt-0.5 block">
-              Active & Verified
+            <span
+              className={`text-sm font-semibold mt-0.5 block ${
+                userProfile?.accountStatus === 'suspended' ? 'text-rose-400' : 'text-[#4ADE80]'
+              }`}
+            >
+              {userProfile?.accountStatus === 'suspended' ? 'Disabled' : 'Active'}
             </span>
           </div>
         </div>
@@ -678,15 +682,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         ) : (
           <div className="py-8 text-center bg-[#101012] border border-[#222226] rounded-2xl p-6">
-            <p className="text-sm font-medium text-white">No plans purchased yet</p>
-            <p className="text-xs text-[#71717A] mt-1 mb-4">
-              Choose a fixed-term plan to start receiving automated daily returns straight to your balance.
+            <p className="text-sm font-medium text-white">
+              {usdAvailable >= 50
+                ? 'Your Available Balance Is Ready to Invest'
+                : 'No plans purchased yet'}
+            </p>
+            <p className="text-xs text-[#71717A] mt-1 mb-4 max-w-md mx-auto">
+              {usdAvailable >= 50
+                ? `You have $${usdAvailable.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} in Available Balance. Idle funds do not earn yield — activate an Investment Plan to start receiving 5% daily profit every 24 hours.`
+                : 'Choose a fixed-term plan to start receiving automated daily returns straight to your balance.'}
             </p>
             <button
               onClick={() => onOpenInvest()}
               className="bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold px-4 py-2 rounded-xl text-xs transition cursor-pointer"
             >
-              View Investment Plans
+              {usdAvailable >= 50 ? 'Activate a Plan Now' : 'View Investment Plans'}
             </button>
           </div>
         )}

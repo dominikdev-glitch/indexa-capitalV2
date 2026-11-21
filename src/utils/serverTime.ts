@@ -73,6 +73,54 @@ export function formatMadridDateTime(
   return includeZone ? `${formatted} ${getMadridZoneAbbr(date)}` : formatted;
 }
 
+let serverClockOffsetMs = 0;
+let lastServerSyncMs = 0;
+let pendingSyncPromise: Promise<number> | null = null;
+
+export function getServerNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
+}
+
+export async function syncServerClockOffset(force = false): Promise<number> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') {
+    return serverClockOffsetMs;
+  }
+  const now = Date.now();
+  if (!force && lastServerSyncMs > 0 && now - lastServerSyncMs < 5 * 60 * 1000) {
+    return serverClockOffsetMs;
+  }
+  if (pendingSyncPromise) {
+    return pendingSyncPromise;
+  }
+
+  pendingSyncPromise = (async () => {
+    try {
+      const reqStart = Date.now();
+      const res = await fetch(`${window.location.origin}/?_clk=${reqStart}`, {
+        method: 'HEAD',
+        cache: 'no-store',
+      });
+      const dateHeader = res.headers.get('date');
+      if (dateHeader) {
+        const parsedServerMs = Date.parse(dateHeader);
+        if (!Number.isNaN(parsedServerMs)) {
+          const reqEnd = Date.now();
+          const midpoint = reqStart + Math.floor((reqEnd - reqStart) / 2);
+          serverClockOffsetMs = parsedServerMs - midpoint;
+          lastServerSyncMs = reqEnd;
+        }
+      }
+    } catch {
+      // Offline or local dev without Date header — retain last known offset
+    } finally {
+      pendingSyncPromise = null;
+    }
+    return serverClockOffsetMs;
+  })();
+
+  return pendingSyncPromise;
+}
+
 export interface MadridClockSnapshot {
   time: string;
   shortTime: string;
@@ -80,7 +128,7 @@ export interface MadridClockSnapshot {
   zoneAbbr: 'CET' | 'CEST';
 }
 
-export function getMadridClockSnapshot(nowMs: number = Date.now()): MadridClockSnapshot {
+export function getMadridClockSnapshot(nowMs: number = getServerNowMs()): MadridClockSnapshot {
   const dateObj = new Date(nowMs);
   return {
     time: formatMadridTime(dateObj, { second: '2-digit', hour12: false }),
@@ -94,6 +142,9 @@ export function useMadridServerClock(intervalMs = 1000): MadridClockSnapshot {
   const [snapshot, setSnapshot] = useState<MadridClockSnapshot>(() => getMadridClockSnapshot());
 
   useEffect(() => {
+    syncServerClockOffset().then(() => {
+      setSnapshot(getMadridClockSnapshot());
+    }).catch(() => {});
     setSnapshot(getMadridClockSnapshot());
     const id = window.setInterval(() => {
       setSnapshot(getMadridClockSnapshot());
