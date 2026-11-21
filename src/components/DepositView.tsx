@@ -22,12 +22,9 @@ import { useAuth } from '../context/AuthContext.tsx';
 import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
-  subscribeDepositWallets,
-  subscribeStandardDepositWallets,
   resolveDepositWalletsFromMeta,
-  DepositWalletConfigMeta,
 } from '../services/financialEngine.ts';
-import { CryptoWalletInfo, Transaction } from '../types/index.ts';
+import { Transaction } from '../types/index.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
 import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
 import { formatMadridDateTime } from '../utils/serverTime.ts';
@@ -38,27 +35,33 @@ interface DepositViewProps {
 }
 
 export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTab }) => {
-  const { firebaseUser, wallet, userProfile, refreshWallet, isAdmin, hasDirectoryScope } = useAuth();
+  const {
+    firebaseUser,
+    wallet,
+    userProfile,
+    refreshWallet,
+    isAdmin,
+    hasDirectoryScope,
+    standardDepositWallets,
+    depositWalletMeta,
+  } = useAuth();
   const isStandardAdmin = Boolean(isAdmin && !hasDirectoryScope);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Multi-step flow: 'configure' (input amount & select network) -> 'transfer' (QR code & address)
   const [step, setStep] = useState<'configure' | 'transfer'>('configure');
 
-  // Live official crypto wallets from database (with owner routing overrides if active)
-  const [standardWallets, setStandardWallets] = useState<CryptoWalletInfo[]>(OFFICIAL_CRYPTO_WALLETS);
-  const [walletMeta, setWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
   const [selectedWalletId, setSelectedWalletId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmount, setDepositAmount] = useState<number>(500);
   const depositWallets = useMemo(
     () =>
-      resolveDepositWalletsFromMeta(walletMeta, {
+      resolveDepositWalletsFromMeta(depositWalletMeta, {
         amountUsd: depositAmount,
         userId: firebaseUser?.uid || userProfile?.uid,
         isStandardAdmin,
-        baseWallets: standardWallets,
+        baseWallets: standardDepositWallets,
       }),
-    [walletMeta, standardWallets, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
+    [depositWalletMeta, standardDepositWallets, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
   );
   const selectedWallet =
     depositWallets.find((w) => w.id === selectedWalletId) || depositWallets[1] || depositWallets[0];
@@ -141,28 +144,6 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
       unsubRouted();
     };
   }, [userProfile?.uid]);
-
-  useEffect(() => {
-    if (!firebaseUser) {
-      setStandardWallets(OFFICIAL_CRYPTO_WALLETS);
-      return;
-    }
-    const unsubStd = subscribeStandardDepositWallets((wallets) => {
-      setStandardWallets(wallets);
-    });
-    return () => unsubStd();
-  }, [firebaseUser?.uid]);
-
-  useEffect(() => {
-    if (!firebaseUser || isStandardAdmin) {
-      setWalletMeta(null);
-      return;
-    }
-    const unsub = subscribeDepositWallets((_wallets, meta) => {
-      setWalletMeta(meta ?? null);
-    });
-    return () => unsub();
-  }, [firebaseUser?.uid, isStandardAdmin]);
 
   // Approximate crypto conversion
   const getCryptoEstimate = (usd: number, symbol: string) => {

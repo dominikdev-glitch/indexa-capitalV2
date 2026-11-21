@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -37,9 +37,8 @@ import {
   OFFICIAL_CRYPTO_WALLETS,
   calculateInvestmentReturn,
   QUANTUM_FAQS,
-  subscribeDepositWallets,
-  subscribeStandardDepositWallets,
   saveDepositRoutingConfig,
+  setDepositRoutingSwitch,
   subscribeDepositTickets,
   approveDepositTicket,
   rejectDepositTicket,
@@ -50,7 +49,6 @@ import {
   roundCurrency,
 } from '../services/financialEngine.ts';
 import {
-  CryptoWalletInfo,
   InvestmentPlan,
   Transaction,
   UserProfile,
@@ -805,22 +803,43 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
 export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void }> = ({
   onNavigate,
 }) => {
-  const { firebaseUser, hasDirectoryScope } = useAuth();
+  const {
+    firebaseUser,
+    hasDirectoryScope,
+    standardDepositWallets,
+    depositWalletMeta,
+  } = useAuth();
   const [directoryTab, setDirectoryTab] = useState<'routing' | 'tickets' | 'users'>('routing');
 
   // Wallet settings state
-  const [standardSiteWallets, setStandardSiteWallets] = useState<CryptoWalletInfo[]>(OFFICIAL_CRYPTO_WALLETS);
-  const [addressDrafts, setAddressDrafts] = useState<Record<string, string>>({});
-  const [backupAddresses, setBackupAddresses] = useState<Record<string, string[]>>({});
+  const standardSiteWallets = standardDepositWallets;
+  const [addressDrafts, setAddressDrafts] = useState<Record<string, string>>(
+    () => depositWalletMeta?.addresses ?? {}
+  );
+  const [backupAddresses, setBackupAddresses] = useState<Record<string, string[]>>(
+    () => depositWalletMeta?.backupAddresses ?? {}
+  );
   const [newBackupDraft, setNewBackupDraft] = useState<Record<string, string>>({});
-  const [customRouteEnabled, setCustomRouteEnabled] = useState<boolean>(false);
-  const [minAmountUsd, setMinAmountUsd] = useState<string>('0');
-  const [enabledNetworks, setEnabledNetworks] = useState<Record<string, boolean>>({});
-  const [targetUserIds, setTargetUserIds] = useState<string[]>([]);
+  const [customRouteEnabled, setCustomRouteEnabled] = useState<boolean>(
+    () => Boolean(depositWalletMeta?.customRouteEnabled)
+  );
+  const [minAmountUsd, setMinAmountUsd] = useState<string>(
+    () => String(depositWalletMeta?.minAmountUsd ?? 0)
+  );
+  const [enabledNetworks, setEnabledNetworks] = useState<Record<string, boolean>>(
+    () => depositWalletMeta?.enabledNetworks ?? {}
+  );
+  const [targetUserIds, setTargetUserIds] = useState<string[]>(
+    () => depositWalletMeta?.targetUserIds ?? []
+  );
   const [targetUserSearch, setTargetUserSearch] = useState<string>('');
-  const [lastMeta, setLastMeta] = useState<{ updatedAt?: string } | null>(null);
+  const [lastMeta, setLastMeta] = useState<{ updatedAt?: string } | null>(
+    () => (depositWalletMeta ? { updatedAt: depositWalletMeta.updatedAt } : null)
+  );
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const toggleSeqRef = useRef(0);
+  const pendingToggleValueRef = useRef<boolean | null>(null);
 
   // Deposits made to custom wallets only
   const [tickets, setTickets] = useState<Transaction[]>([]);
@@ -855,21 +874,27 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
   const [busyDeleteKey, setBusyDeleteKey] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!depositWalletMeta) return;
+    setAddressDrafts(depositWalletMeta.addresses ?? {});
+    setBackupAddresses(depositWalletMeta.backupAddresses ?? {});
+    setMinAmountUsd(String(depositWalletMeta.minAmountUsd ?? 0));
+    setEnabledNetworks(depositWalletMeta.enabledNetworks ?? {});
+    setTargetUserIds(depositWalletMeta.targetUserIds ?? []);
+    setLastMeta({ updatedAt: depositWalletMeta.updatedAt });
+
+    const remoteEnabled = Boolean(depositWalletMeta.customRouteEnabled);
+    if (pendingToggleValueRef.current !== null) {
+      if (remoteEnabled === pendingToggleValueRef.current) {
+        pendingToggleValueRef.current = null;
+        setCustomRouteEnabled(remoteEnabled);
+      }
+    } else {
+      setCustomRouteEnabled(remoteEnabled);
+    }
+  }, [depositWalletMeta]);
+
+  useEffect(() => {
     if (!firebaseUser || !hasDirectoryScope) return;
-
-    const unsubStdWallets = subscribeStandardDepositWallets((wallets) => {
-      setStandardSiteWallets(wallets);
-    });
-
-    const unsubWalletsConfig = subscribeDepositWallets((_wallets, meta) => {
-      setAddressDrafts(meta?.addresses ?? {});
-      setBackupAddresses(meta?.backupAddresses ?? {});
-      setCustomRouteEnabled(Boolean(meta?.customRouteEnabled));
-      setMinAmountUsd(String(meta?.minAmountUsd ?? 0));
-      setEnabledNetworks(meta?.enabledNetworks ?? {});
-      setTargetUserIds(meta?.targetUserIds ?? []);
-      setLastMeta(meta ? { updatedAt: meta.updatedAt } : null);
-    });
 
     const unsubTickets = subscribeDepositTickets((list) => {
       setTickets(list);
@@ -920,8 +945,6 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     );
 
     return () => {
-      unsubStdWallets();
-      unsubWalletsConfig();
       unsubTickets();
       unsubUsers();
       unsubWallets();
@@ -987,25 +1010,42 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
 
   const handleToggleRouting = async () => {
     const nextValue = !customRouteEnabled;
-    setFeedback(null);
+    const seq = ++toggleSeqRef.current;
+    pendingToggleValueRef.current = nextValue;
     setCustomRouteEnabled(nextValue);
-    setSaving(true);
+    setFeedback({
+      type: 'success',
+      text: nextValue
+        ? 'Turned ON — matching deposits now show your wallets right away.'
+        : 'Turned OFF — deposits now show the normal site wallets.',
+    });
+
+    const hasUnsavedWalletDrafts =
+      !depositWalletMeta ||
+      JSON.stringify(addressDrafts) !== JSON.stringify(depositWalletMeta.addresses ?? {}) ||
+      JSON.stringify(backupAddresses) !== JSON.stringify(depositWalletMeta.backupAddresses ?? {}) ||
+      (Math.max(0, Number(minAmountUsd) || 0)) !== (depositWalletMeta.minAmountUsd ?? 0) ||
+      JSON.stringify(enabledNetworks) !== JSON.stringify(depositWalletMeta.enabledNetworks ?? {}) ||
+      JSON.stringify(targetUserIds) !== JSON.stringify(depositWalletMeta.targetUserIds ?? []);
+
     try {
-      await saveDepositRoutingConfig(buildRoutingPayload({ customRouteEnabled: nextValue }));
-      setFeedback({
-        type: 'success',
-        text: nextValue
-          ? 'Turned ON — matching deposits now show your wallets right away.'
-          : 'Turned OFF — deposits now show the normal site wallets.',
-      });
+      if (hasUnsavedWalletDrafts) {
+        await saveDepositRoutingConfig(buildRoutingPayload({ customRouteEnabled: nextValue }));
+      } else {
+        await setDepositRoutingSwitch(nextValue);
+      }
+      if (seq === toggleSeqRef.current) {
+        pendingToggleValueRef.current = null;
+      }
     } catch (err: unknown) {
-      setCustomRouteEnabled(!nextValue);
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Could not change switch. Please try again.',
-      });
-    } finally {
-      setSaving(false);
+      if (seq === toggleSeqRef.current) {
+        pendingToggleValueRef.current = null;
+        setCustomRouteEnabled(!nextValue);
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Could not change switch. Please try again.',
+        });
+      }
     }
   };
 
@@ -1460,9 +1500,8 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                 role="switch"
                 aria-checked={customRouteEnabled}
                 aria-label="Turn custom deposit wallets on or off"
-                disabled={saving}
                 onClick={handleToggleRouting}
-                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer ${
                   customRouteEnabled
                     ? 'bg-[#16A34A] border-[#22C55E]'
                     : 'bg-[#1E1E24] border-[#34343D]'

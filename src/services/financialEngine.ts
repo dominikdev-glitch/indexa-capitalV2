@@ -3093,6 +3093,21 @@ export async function saveDepositRoutingConfig(params: {
   }
 }
 
+export async function setDepositRoutingSwitch(enabled: boolean): Promise<void> {
+  try {
+    await setDoc(
+      doc(db, 'platformSettings', 'depositWallets'),
+      {
+        customRouteEnabled: Boolean(enabled),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platformSettings/depositWallets');
+  }
+}
+
 export function subscribeDepositTickets(
   onUpdate: (tickets: Transaction[]) => void
 ): () => void {

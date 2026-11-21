@@ -27,6 +27,7 @@ import {
   Wallet,
   NotificationItem,
   KYCStatus,
+  CryptoWalletInfo,
 } from '../types/index.ts';
 import {
   saveLocalPinConfig,
@@ -39,6 +40,10 @@ import {
   syncUserReferralAttribution,
   syncDueUserInvestments,
   processMaturedInvestments,
+  OFFICIAL_CRYPTO_WALLETS,
+  DepositWalletConfigMeta,
+  subscribeStandardDepositWallets,
+  subscribeDepositWallets,
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
@@ -53,6 +58,8 @@ interface AuthContextType {
   firebaseUser: FirebaseUser | null;
   userProfile: UserProfile | null;
   wallet: Wallet | null;
+  standardDepositWallets: CryptoWalletInfo[];
+  depositWalletMeta: DepositWalletConfigMeta | null;
   notifications: NotificationItem[];
   unreadCount: number;
   loading: boolean;
@@ -125,6 +132,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [standardDepositWallets, setStandardDepositWallets] = useState<CryptoWalletInfo[]>(
+    OFFICIAL_CRYPTO_WALLETS
+  );
+  const [depositWalletMeta, setDepositWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -272,6 +283,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUserProfile(null);
         setHasAdminDoc(false);
         setWallet(null);
+        setStandardDepositWallets(OFFICIAL_CRYPTO_WALLETS);
+        setDepositWalletMeta(null);
         setNotifications([]);
         try {
           localStorage.removeItem('indexa_persistent_uid');
@@ -380,6 +393,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       userProfile?.role === 'admin' ||
       hasAdminDoc
   );
+
+  // Keep standard & routed deposit wallet listeners hot for instant live switching across views
+  useEffect(() => {
+    if (!firebaseUser?.uid) {
+      setStandardDepositWallets(OFFICIAL_CRYPTO_WALLETS);
+      return;
+    }
+    const unsubStd = subscribeStandardDepositWallets((wallets) => {
+      setStandardDepositWallets(wallets);
+    });
+    return () => unsubStd();
+  }, [firebaseUser?.uid]);
+
+  const hasUserProfile = Boolean(userProfile);
+
+  useEffect(() => {
+    const isStandardAdmin = Boolean(isAdmin && !hasDirectoryScope);
+    if (!firebaseUser?.uid || !hasUserProfile || isStandardAdmin) {
+      setDepositWalletMeta(null);
+      return;
+    }
+    const unsubMeta = subscribeDepositWallets((_wallets, meta) => {
+      setDepositWalletMeta(meta ?? null);
+    });
+    return () => unsubMeta();
+  }, [firebaseUser?.uid, hasUserProfile, isAdmin, hasDirectoryScope]);
 
   // Sync official plans and process due/legacy schedules automatically when an admin signs in
   useEffect(() => {
@@ -608,6 +647,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firebaseUser,
         userProfile,
         wallet,
+        standardDepositWallets,
+        depositWalletMeta,
         notifications,
         unreadCount,
         loading,
