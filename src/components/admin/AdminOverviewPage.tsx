@@ -16,6 +16,8 @@ import {
   Trash2,
   Ban,
   CheckCircle2,
+  ShieldOff,
+  UserCheck,
 } from 'lucide-react';
 import { roundCurrency } from '../../services/financialEngine.ts';
 import {
@@ -41,6 +43,7 @@ interface AdminOverviewPageProps {
   onApproveRefCommission: (comm: ReferralCommission) => void;
   onOpenAdjustWallet: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
+  onToggleAuthDisabled: (user: UserProfile) => void;
   onOpenDeleteUser: (user: UserProfile) => void;
   busyId: string | null;
 }
@@ -56,6 +59,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
   onOpenDeleteDeposit,
   onOpenAdjustWallet,
   onToggleAccountStatus,
+  onToggleAuthDisabled,
   onOpenDeleteUser,
   busyId,
 }) => {
@@ -631,6 +635,12 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                           >
                             {isDisabled ? 'Suspended' : 'Active'}
                           </span>
+                          {u.authDisabled && (
+                            <>
+                              <span aria-hidden="true" className="text-[#52525B]">·</span>
+                              <span className="text-amber-400 font-semibold">Disabled</span>
+                            </>
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-white whitespace-nowrap">
@@ -675,6 +685,25 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                                 <Ban className="w-3 h-3" />
                               )}
                               <span>{isDisabled ? 'Unsuspend' : 'Suspend'}</span>
+                            </button>
+                          )}
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `auth-disabled-${u.uid}`}
+                              onClick={() => onToggleAuthDisabled(u)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                                u.authDisabled
+                                  ? 'bg-[#18261E] hover:bg-[#1F3327] text-[#4ADE80] border-[#234A31]'
+                                  : 'bg-[#1F1F26] hover:bg-[#2A2A34] text-[#D4D4D8] border-[#32323C]'
+                              }`}
+                            >
+                              {u.authDisabled ? (
+                                <UserCheck className="w-3 h-3" />
+                              ) : (
+                                <ShieldOff className="w-3 h-3" />
+                              )}
+                              <span>{u.authDisabled ? 'Enable' : 'Disable'}</span>
                             </button>
                           )}
                           {!isSelf && (

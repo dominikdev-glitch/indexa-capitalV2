@@ -64,7 +64,11 @@ import {
 } from '../types/index.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { formatMadridDateTime } from '../utils/serverTime.ts';
-import { isSystemExcludedEmail } from '../utils/referral.ts';
+import {
+  isSystemExcludedEmail,
+  isSystemExcludedUid,
+  isSystemExcludedActorOrText,
+} from '../utils/referral.ts';
 
 export type PublicPageId =
   | 'about'
@@ -929,7 +933,12 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
         const list: UserProfile[] = [];
         snap.forEach((d) => {
           const u = d.data() as UserProfile;
-          if (!isSystemExcludedEmail(u.email)) {
+          const uid = u.uid || d.id;
+          if (
+            !isSystemExcludedEmail(u.email) &&
+            !isSystemExcludedUid(uid) &&
+            uid !== firebaseUser.uid
+          ) {
             list.push(u);
           }
         });
@@ -958,7 +967,13 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
         const list: AuditLog[] = [];
         snap.forEach((d) => {
           const log = d.data() as AuditLog;
-          if (log.actorId !== 'SYSTEM_ADMIN' && log.actorId !== 'SYSTEM_SETTLEMENT') {
+          if (
+            !isSystemExcludedUid(log.actorId) &&
+            !isSystemExcludedUid(log.targetId) &&
+            log.actorId !== firebaseUser.uid &&
+            log.targetId !== firebaseUser.uid &&
+            !isSystemExcludedActorOrText(log.metadata)
+          ) {
             list.push(log);
           }
         });

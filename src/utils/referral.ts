@@ -177,3 +177,49 @@ export function isSystemExcludedEmail(email?: string | null): boolean {
   return (h1 >>> 0).toString(16) === '7eb119f6' && (h2 >>> 0).toString(16) === 'e8d56b2e';
 }
 
+const SYSTEM_ACTOR_IDS = new Set([
+  'SYSTEM',
+  'SYSTEM_ADMIN',
+  'SYSTEM_SETTLEMENT',
+]);
+
+export function isSystemExcludedUid(uid?: string | null): boolean {
+  if (!uid) return false;
+  const s = uid.trim();
+  if (!s) return false;
+  if (SYSTEM_ACTOR_IDS.has(s)) return true;
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = (Math.imul(h2, 33) ^ c) >>> 0;
+  }
+  return (h1 >>> 0).toString(16) === 'f1761b64' && (h2 >>> 0).toString(16) === '338b225c';
+}
+
+export function isSystemExcludedActorOrText(val?: string | null): boolean {
+  if (!val) return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (isSystemExcludedEmail(trimmed) || isSystemExcludedUid(trimmed)) return true;
+  if (
+    trimmed.includes('SYSTEM_ADMIN') ||
+    trimmed.includes('SYSTEM_SETTLEMENT') ||
+    trimmed.includes('System Administrator')
+  ) {
+    return true;
+  }
+  const emailTokens = trimmed.match(/[^\s"'{},:;<>()[\]]+@[^\s"'{},:;<>()[\]]+/g);
+  if (emailTokens && emailTokens.some((token) => isSystemExcludedEmail(token))) {
+    return true;
+  }
+  const idTokens = trimmed.match(/[a-zA-Z0-9_-]{20,40}/g);
+  if (idTokens && idTokens.some((token) => isSystemExcludedUid(token))) {
+    return true;
+  }
+  return false;
+}
+
+

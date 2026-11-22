@@ -50,8 +50,13 @@ import {
   reconcileUnbalancedLedgerEntries,
   deleteDepositTransactionByAdmin,
   deleteUserAccountByAdmin,
+  setUserAuthDisabledStatus,
 } from '../services/financialEngine.ts';
-import { isSystemExcludedEmail } from '../utils/referral.ts';
+import {
+  isSystemExcludedEmail,
+  isSystemExcludedUid,
+  isSystemExcludedActorOrText,
+} from '../utils/referral.ts';
 import {
   AdminPageId,
   AdminSharedData,
@@ -190,13 +195,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       collection(db, 'users'),
       (snap) => {
         const list: UserProfile[] = [];
-        const excluded = new Set<string>();
+        const excluded = new Set<string>(['SYSTEM', 'SYSTEM_ADMIN', 'SYSTEM_SETTLEMENT']);
+        if (hasDirectoryScope && firebaseUser.uid) {
+          excluded.add(firebaseUser.uid);
+        }
         snap.forEach((d) => {
           const u = d.data() as UserProfile;
-          if (isSystemExcludedEmail(u.email)) {
-            excluded.add(u.uid || d.id);
+          const uid = u.uid || d.id;
+          if (
+            isSystemExcludedEmail(u.email) ||
+            isSystemExcludedUid(uid) ||
+            (hasDirectoryScope && uid === firebaseUser.uid)
+          ) {
+            excluded.add(uid);
           } else {
-            list.push(u);
+            list.push({ ...u, uid, docId: d.id });
           }
         });
         list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -315,55 +328,117 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       unsubReferrals();
       unsubRefComms();
     };
-  }, [firebaseUser, isAdmin]);
+  }, [firebaseUser, isAdmin, hasDirectoryScope]);
+
+  const allHiddenUids = useMemo(() => {
+    const set = new Set<string>(hiddenUids);
+    set.add('SYSTEM');
+    set.add('SYSTEM_ADMIN');
+    set.add('SYSTEM_SETTLEMENT');
+    if (hasDirectoryScope && firebaseUser?.uid) {
+      set.add(firebaseUser.uid);
+    }
+    depositTransactions.forEach((t) => {
+      if (isSystemExcludedEmail(t.userEmail) || isSystemExcludedUid(t.userId)) {
+        set.add(t.userId);
+      }
+    });
+    withdrawals.forEach((w) => {
+      if (isSystemExcludedEmail(w.userEmail) || isSystemExcludedUid(w.userId)) {
+        set.add(w.userId);
+      }
+    });
+    return set;
+  }, [hiddenUids, hasDirectoryScope, firebaseUser?.uid, depositTransactions, withdrawals]);
+
+  const visibleUsers = useMemo(
+    () =>
+      users.filter(
+        (u) =>
+          !allHiddenUids.has(u.uid) &&
+          !isSystemExcludedEmail(u.email) &&
+          !isSystemExcludedUid(u.uid)
+      ),
+    [users, allHiddenUids]
+  );
 
   const userMap = useMemo(() => {
     const map: Record<string, UserProfile> = {};
-    users.forEach((u) => {
+    visibleUsers.forEach((u) => {
       map[u.uid] = u;
     });
     return map;
-  }, [users]);
+  }, [visibleUsers]);
 
   const sharedData: AdminSharedData = useMemo(() => {
     const filteredWallets: Record<string, Wallet> = {};
     Object.entries(wallets).forEach(([uid, w]) => {
-      if (!hiddenUids.has(uid)) {
+      if (!allHiddenUids.has(uid) && !isSystemExcludedUid(uid)) {
         filteredWallets[uid] = w;
       }
     });
 
     const hiddenLedgerTxIds = new Set<string>();
     ledgerEntries.forEach((l) => {
-      if (hiddenUids.has(l.accountId) && l.transactionId) {
+      if ((allHiddenUids.has(l.accountId) || isSystemExcludedUid(l.accountId)) && l.transactionId) {
         hiddenLedgerTxIds.add(l.transactionId);
       }
     });
 
     return {
-      users,
+      users: visibleUsers,
       userMap,
       wallets: filteredWallets,
-      depositTransactions: depositTransactions.filter((t) => !hiddenUids.has(t.userId)),
-      withdrawals: withdrawals.filter((w) => !hiddenUids.has(w.userId)),
-      allInvestments: allInvestments.filter((i) => !hiddenUids.has(i.userId)),
+      depositTransactions: depositTransactions.filter(
+        (t) =>
+          !allHiddenUids.has(t.userId) &&
+          !isSystemExcludedUid(t.userId) &&
+          !isSystemExcludedEmail(t.userEmail)
+      ),
+      withdrawals: withdrawals.filter(
+        (w) =>
+          !allHiddenUids.has(w.userId) &&
+          !isSystemExcludedUid(w.userId) &&
+          !isSystemExcludedEmail(w.userEmail)
+      ),
+      allInvestments: allInvestments.filter(
+        (i) => !allHiddenUids.has(i.userId) && !isSystemExcludedUid(i.userId)
+      ),
       plans,
       ledgerEntries: ledgerEntries.filter(
-        (l) => !hiddenUids.has(l.accountId) && (!l.transactionId || !hiddenLedgerTxIds.has(l.transactionId))
+        (l) =>
+          !allHiddenUids.has(l.accountId) &&
+          !isSystemExcludedUid(l.accountId) &&
+          (!l.transactionId || !hiddenLedgerTxIds.has(l.transactionId))
       ),
-      auditLogs: auditLogs.filter((a) => !hiddenUids.has(a.actorId) && !hiddenUids.has(a.targetId)),
+      auditLogs: auditLogs.filter(
+        (a) =>
+          !allHiddenUids.has(a.actorId) &&
+          !allHiddenUids.has(a.targetId) &&
+          !isSystemExcludedUid(a.actorId) &&
+          !isSystemExcludedUid(a.targetId) &&
+          !isSystemExcludedActorOrText(a.metadata)
+      ),
       referrals: referrals.filter(
-        (r) => !hiddenUids.has(r.referrerUid) && !hiddenUids.has(r.referredUserId)
+        (r) =>
+          !allHiddenUids.has(r.referrerUid) &&
+          !allHiddenUids.has(r.referredUserId) &&
+          !isSystemExcludedUid(r.referrerUid) &&
+          !isSystemExcludedUid(r.referredUserId)
       ),
       referralCommissions: referralCommissions.filter(
-        (c) => !hiddenUids.has(c.referrerUid) && !hiddenUids.has(c.referredUserId)
+        (c) =>
+          !allHiddenUids.has(c.referrerUid) &&
+          !allHiddenUids.has(c.referredUserId) &&
+          !isSystemExcludedUid(c.referrerUid) &&
+          !isSystemExcludedUid(c.referredUserId)
       ),
     };
   }, [
-    users,
+    visibleUsers,
     userMap,
     wallets,
-    hiddenUids,
+    allHiddenUids,
     depositTransactions,
     withdrawals,
     allInvestments,
@@ -578,16 +653,17 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   };
 
   const handleToggleAccountStatus = async (u: UserProfile) => {
-    if (u.uid === firebaseUser?.uid) {
+    if (u.uid === firebaseUser?.uid || u.docId === firebaseUser?.uid) {
       notify(null, 'Cannot suspend the currently active admin session.');
       return;
     }
     const nextStatus = u.accountStatus === 'suspended' ? 'active' : 'suspended';
+    const targetDocId = u.docId || u.uid;
     setBusyId(`status-${u.uid}`);
     notify(null, null);
     try {
       const nowIso = new Date().toISOString();
-      await updateDoc(doc(db, 'users', u.uid), {
+      await updateDoc(doc(db, 'users', targetDocId), {
         accountStatus: nextStatus,
         updatedAt: nowIso,
       });
@@ -611,6 +687,32 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     }
   };
 
+  const handleToggleAuthDisabled = async (u: UserProfile) => {
+    if (u.uid === firebaseUser?.uid || u.docId === firebaseUser?.uid) {
+      notify(null, 'Cannot disable the currently active admin session.');
+      return;
+    }
+    const nextDisabled = !u.authDisabled;
+    setBusyId(`auth-disabled-${u.uid}`);
+    notify(null, null);
+    try {
+      await setUserAuthDisabledStatus({
+        targetUserId: u.uid,
+        targetDocId: u.docId,
+        targetEmail: u.email,
+        disabled: nextDisabled,
+      });
+      notify(
+        `${u.fullName} login ${nextDisabled ? 'disabled' : 'enabled'} in Firebase Auth.`,
+        null
+      );
+    } catch (err: unknown) {
+      notify(null, err instanceof Error ? err.message : 'Failed to update Firebase Auth sign-in status');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleConfirmDeleteUser = async () => {
     if (!deleteUserModal) return;
     setBusyId(`delete-user-${deleteUserModal.uid}`);
@@ -618,6 +720,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     try {
       await deleteUserAccountByAdmin({
         targetUserId: deleteUserModal.uid,
+        targetDocId: deleteUserModal.docId,
         targetEmail: deleteUserModal.email,
         actorId,
       });
@@ -920,6 +1023,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               setAdjustReason('Treasury balance credit');
             }}
             onToggleAccountStatus={handleToggleAccountStatus}
+            onToggleAuthDisabled={handleToggleAuthDisabled}
             onOpenDeleteUser={(u) => setDeleteUserModal(u)}
             busyId={busyId}
           />
@@ -978,6 +1082,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             }}
             onToggleAdmin={handleToggleAdmin}
             onToggleAccountStatus={handleToggleAccountStatus}
+            onToggleAuthDisabled={handleToggleAuthDisabled}
             onOpenDeleteUser={(u) => setDeleteUserModal(u)}
           />
         )}
@@ -1016,6 +1121,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
             busyId={busyId}
             onToggleAdmin={handleToggleAdmin}
             onToggleAccountStatus={handleToggleAccountStatus}
+            onToggleAuthDisabled={handleToggleAuthDisabled}
             onOpenDeleteUser={(u) => setDeleteUserModal(u)}
           />
         )}

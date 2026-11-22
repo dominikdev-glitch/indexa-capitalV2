@@ -9,14 +9,20 @@ import {
   Ban,
   CheckCircle2,
   MailCheck,
+  ShieldOff,
+  UserCheck,
+  RefreshCw,
 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase/config.ts';
 import {
   roundCurrency,
   purgeDeletedUserEmailFromAuth,
+  fetchAdminAuthDirectory,
+  AuthDirectoryRecord,
 } from '../../services/financialEngine.ts';
 import { UserProfile } from '../../types/index.ts';
+import { isSystemExcludedEmail, isSystemExcludedUid } from '../../utils/referral.ts';
 import { AdminSharedData } from './adminTypes.ts';
 
 interface AdminUsersPageProps {
@@ -26,6 +32,7 @@ interface AdminUsersPageProps {
   onOpenAdjustWallet: (user: UserProfile) => void;
   onToggleAdmin: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
+  onToggleAuthDisabled: (user: UserProfile) => void;
   onOpenDeleteUser: (user: UserProfile) => void;
 }
 
@@ -36,6 +43,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
   onOpenAdjustWallet,
   onToggleAdmin,
   onToggleAccountStatus,
+  onToggleAuthDisabled,
   onOpenDeleteUser,
 }) => {
   const { users, userMap, wallets, allInvestments } = data;
@@ -45,66 +53,98 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
   const [showPurgeModal, setShowPurgeModal] = useState(false);
   const [purgeEmailInput, setPurgeEmailInput] = useState('');
   const [deletedRecords, setDeletedRecords] = useState<
-    Array<{ uid: string; email: string; deletedAt: string }>
+    Array<AuthDirectoryRecord & { localFallback?: boolean }>
   >([]);
+  const [authStats, setAuthStats] = useState<{ authTotal: number; inAuthCount: number; liveChecked: boolean } | null>(null);
   const [loadingDeleted, setLoadingDeleted] = useState(false);
   const [purgingKey, setPurgingKey] = useState<string | null>(null);
   const [purgeNotice, setPurgeNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
 
-  const openPurgeModal = async () => {
-    setShowPurgeModal(true);
-    setPurgeNotice(null);
+  const loadDirectoryRecords = async () => {
     setLoadingDeleted(true);
     try {
-      const snap = await getDocs(collection(db, 'deletedUsers'));
-      const list: Array<{ uid: string; email: string; deletedAt: string }> = [];
-      snap.forEach((d) => {
-        const val = d.data() as { uid?: string; email?: string; deletedAt?: string };
-        list.push({
-          uid: val.uid || d.id,
-          email: val.email || '',
-          deletedAt: val.deletedAt || '',
-        });
+      const res = await fetchAdminAuthDirectory();
+      const cleaned = res.records.filter(
+        (r) => !isSystemExcludedEmail(r.email) && !isSystemExcludedUid(r.uid)
+      );
+      setDeletedRecords(cleaned);
+      setAuthStats({
+        authTotal: res.authTotal,
+        inAuthCount: res.inAuthCount,
+        liveChecked: true,
       });
-      list.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
-      setDeletedRecords(list);
     } catch {
-      setDeletedRecords([]);
+      try {
+        const snap = await getDocs(collection(db, 'deletedUsers'));
+        const list: Array<AuthDirectoryRecord & { localFallback?: boolean }> = [];
+        snap.forEach((d) => {
+          const val = d.data() as { uid?: string; email?: string; deletedAt?: string };
+          const uid = val.uid || d.id;
+          if (isSystemExcludedEmail(val.email) || isSystemExcludedUid(uid)) return;
+          list.push({
+            uid,
+            email: val.email || '',
+            deletedAt: val.deletedAt || '',
+            inAuth: false,
+            authDisabled: false,
+            source: 'deleted_tombstone',
+            localFallback: true,
+          });
+        });
+        list.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+        setDeletedRecords(list);
+        setAuthStats({ authTotal: 0, inAuthCount: 0, liveChecked: false });
+      } catch {
+        setDeletedRecords([]);
+        setAuthStats({ authTotal: 0, inAuthCount: 0, liveChecked: false });
+      }
     } finally {
       setLoadingDeleted(false);
     }
   };
 
+  const openPurgeModal = async () => {
+    setShowPurgeModal(true);
+    setPurgeNotice(null);
+    await loadDirectoryRecords();
+  };
+
   const handlePurgeEmail = async (email: string, uid?: string) => {
     const cleanEmail = email.trim();
-    if (!cleanEmail) {
+    const cleanUid = (uid || '').trim();
+    if (!cleanEmail && !cleanUid) {
       setPurgeNotice({ type: 'error', text: 'Enter an email address to remove from Auth.' });
       return;
     }
-    const key = uid || cleanEmail;
+    const key = cleanUid || cleanEmail;
     setPurgingKey(key);
     setPurgeNotice(null);
     try {
       await purgeDeletedUserEmailFromAuth({
-        targetUserId: uid,
-        targetEmail: cleanEmail,
+        targetUserId: cleanUid || undefined,
+        targetEmail: cleanEmail || undefined,
       });
       setDeletedRecords((prev) =>
-        prev.filter((r) => r.uid !== uid && r.email.toLowerCase() !== cleanEmail.toLowerCase())
+        prev.filter((r) => {
+          if (cleanUid && r.uid === cleanUid) return false;
+          if (cleanEmail && r.email.toLowerCase() === cleanEmail.toLowerCase()) return false;
+          return true;
+        })
       );
-      if (purgeEmailInput.trim().toLowerCase() === cleanEmail.toLowerCase()) {
+      if (cleanEmail && purgeEmailInput.trim().toLowerCase() === cleanEmail.toLowerCase()) {
         setPurgeEmailInput('');
       }
+      const label = cleanEmail || cleanUid;
       setPurgeNotice({
         type: 'success',
-        text: `${cleanEmail} removed from Firebase Auth & database. It can register fresh now.`,
+        text: `${label} cleared from Firebase Authentication & database records.`,
       });
     } catch (err: unknown) {
       setPurgeNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Could not remove email from Firebase Auth.',
+        text: err instanceof Error ? err.message : 'Could not remove record from Firebase Auth.',
       });
     } finally {
       setPurgingKey(null);
@@ -283,10 +323,13 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                   return (
                     <tr key={u.uid} className="hover:bg-[#19191D] transition">
                       <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-semibold text-white">{u.fullName}</span>
                           {u.accountStatus === 'suspended' && (
                             <span className="text-[10px] text-rose-400 font-semibold">· Suspended</span>
+                          )}
+                          {u.authDisabled && (
+                            <span className="text-[10px] text-amber-400 font-semibold">· Login Disabled</span>
                           )}
                         </div>
                         <span className="text-[11px] text-[#8E8E93] block">{u.email}</span>
@@ -315,15 +358,22 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                         ${(uw?.totalDeposited ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            u.accountStatus === 'suspended'
-                              ? 'text-rose-400'
-                              : 'text-[#4ADE80]'
-                          }`}
-                        >
-                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              u.accountStatus === 'suspended'
+                                ? 'text-rose-400'
+                                : 'text-[#4ADE80]'
+                            }`}
+                          >
+                            {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
+                          </span>
+                          {u.authDisabled && (
+                            <span className="text-[10px] font-semibold text-amber-400">
+                              · Disabled
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         {userIsAdmin ? (
@@ -387,6 +437,26 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                                 <Ban className="w-3 h-3" />
                               )}
                               <span>{u.accountStatus === 'suspended' ? 'Unsuspend' : 'Suspend'}</span>
+                            </button>
+                          )}
+
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `auth-disabled-${u.uid}`}
+                              onClick={() => onToggleAuthDisabled(u)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer ${
+                                u.authDisabled
+                                  ? 'bg-[#18261E] hover:bg-[#1F3327] text-[#4ADE80] border-[#234A31]'
+                                  : 'bg-[#1F1F26] hover:bg-[#2A2A34] text-[#D4D4D8] border-[#32323C]'
+                              }`}
+                            >
+                              {u.authDisabled ? (
+                                <UserCheck className="w-3 h-3" />
+                              ) : (
+                                <ShieldOff className="w-3 h-3" />
+                              )}
+                              <span>{u.authDisabled ? 'Enable' : 'Disable'}</span>
                             </button>
                           )}
 
@@ -589,40 +659,96 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
             </form>
 
             <div className="space-y-2">
-              <span className="text-[11px] font-semibold text-[#8E8E93] block">
-                Previously Deleted Accounts
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[#8E8E93]">
+                  Auth &amp; Deleted Email Queue ({deletedRecords.length})
+                </span>
+                <button
+                  type="button"
+                  disabled={loadingDeleted}
+                  onClick={loadDirectoryRecords}
+                  className="text-[11px] text-[#A1A1AA] hover:text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loadingDeleted ? 'animate-spin' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              {authStats && (
+                <p className="text-[11px] text-[#71717A] leading-relaxed">
+                  {authStats.liveChecked ? (
+                    <>
+                      Live check: <span className="text-white font-mono">{authStats.authTotal}</span> Firebase Auth accounts scanned ·{' '}
+                      <span className={authStats.inAuthCount > 0 ? 'text-amber-300 font-semibold' : 'text-[#4ADE80] font-semibold'}>
+                        {authStats.inAuthCount}
+                      </span>{' '}
+                      still active in Firebase Auth, others are database tombstones only.
+                    </>
+                  ) : (
+                    'Showing Firestore deletedUsers records (live Firebase Auth check requires deployed service account credentials).'
+                  )}
+                </p>
+              )}
+
               {loadingDeleted ? (
-                <div className="py-6 text-center text-xs text-[#71717A]">Loading records...</div>
+                <div className="py-6 text-center text-xs text-[#71717A]">Scanning Firebase Auth &amp; database records...</div>
               ) : deletedRecords.length === 0 ? (
                 <div className="py-6 text-center text-xs text-[#71717A] border border-dashed border-[#242428] rounded-xl">
-                  No leftover deleted records found.
+                  No leftover deleted records or orphaned Auth logins found.
                 </div>
               ) : (
-                <div className="divide-y divide-[#222226] border border-[#222226] rounded-xl bg-[#0E0E10] max-h-60 overflow-y-auto">
-                  {deletedRecords.map((rec) => (
-                    <div
-                      key={rec.uid}
-                      className="p-3 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-mono text-white block truncate">
-                          {rec.email || rec.uid}
-                        </span>
-                        <span className="text-[10px] font-mono text-[#71717A] block truncate">
-                          UID: {rec.uid}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={purgingKey === rec.uid || !rec.email}
-                        onClick={() => handlePurgeEmail(rec.email, rec.uid)}
-                        className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                <div className="divide-y divide-[#222226] border border-[#222226] rounded-xl bg-[#0E0E10] max-h-64 overflow-y-auto">
+                  {deletedRecords.map((rec) => {
+                    const rowKey = `${rec.uid}-${rec.email}`;
+                    const busyThis = purgingKey === rec.uid || (!!rec.email && purgingKey === rec.email);
+                    return (
+                      <div
+                        key={rowKey}
+                        className="p-3 flex items-center justify-between gap-2 text-xs"
                       >
-                        {purgingKey === rec.uid ? 'Removing...' : 'Remove Auth'}
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="font-mono text-white block truncate">
+                            {rec.email || rec.uid}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#71717A] block truncate">
+                            UID: {rec.uid}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {rec.localFallback ? (
+                              <span className="text-[10px] text-[#8E8E93]">Database Record</span>
+                            ) : rec.inAuth ? (
+                              <span className="text-[10px] font-semibold text-amber-300">
+                                Still in Firebase Auth
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-medium text-[#4ADE80]">
+                                Auth Already Removed (DB Record Only)
+                              </span>
+                            )}
+                            {rec.authDisabled && (
+                              <span className="text-[10px] text-rose-300 font-medium">· Auth Disabled</span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyThis || (!rec.email && !rec.uid)}
+                          onClick={() => handlePurgeEmail(rec.email, rec.uid)}
+                          className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                            rec.inAuth
+                              ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/30 text-rose-300'
+                              : 'bg-[#1C1C21] hover:bg-[#26262E] border-[#2E2E36] text-[#D4D4D8]'
+                          }`}
+                        >
+                          {busyThis
+                            ? 'Clearing...'
+                            : rec.inAuth
+                            ? 'Remove Auth'
+                            : 'Clear DB Record'}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

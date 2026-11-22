@@ -6,6 +6,8 @@ import {
   Ban,
   CheckCircle2,
   Trash2,
+  ShieldOff,
+  UserCheck,
 } from 'lucide-react';
 import { UserProfile } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
@@ -16,6 +18,7 @@ interface AdminAccessPageProps {
   busyId: string | null;
   onToggleAdmin: (user: UserProfile) => void;
   onToggleAccountStatus: (user: UserProfile) => void;
+  onToggleAuthDisabled: (user: UserProfile) => void;
   onOpenDeleteUser: (user: UserProfile) => void;
 }
 
@@ -25,6 +28,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
   busyId,
   onToggleAdmin,
   onToggleAccountStatus,
+  onToggleAuthDisabled,
   onOpenDeleteUser,
 }) => {
   const { users } = data;
@@ -205,15 +209,22 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                         )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <span
-                          className={
-                            u.accountStatus === 'suspended'
-                              ? 'text-rose-400 font-medium'
-                              : 'text-[#4ADE80] font-medium'
-                          }
-                        >
-                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={
+                              u.accountStatus === 'suspended'
+                                ? 'text-rose-400 font-medium'
+                                : 'text-[#4ADE80] font-medium'
+                            }
+                          >
+                            {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
+                          </span>
+                          {u.authDisabled && (
+                            <span className="text-[11px] font-medium text-amber-400">
+                              · Disabled
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -249,6 +260,26 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                                 <Ban className="w-3 h-3" />
                               )}
                               <span>{u.accountStatus === 'suspended' ? 'Unsuspend' : 'Suspend'}</span>
+                            </button>
+                          )}
+
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={busyId === `auth-disabled-${u.uid}`}
+                              onClick={() => onToggleAuthDisabled(u)}
+                              className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                                u.authDisabled
+                                  ? 'bg-[#18261E] hover:bg-[#1F3327] text-[#4ADE80] border-[#234A31]'
+                                  : 'bg-[#1F1F26] hover:bg-[#2A2A34] text-[#D4D4D8] border-[#32323C]'
+                              }`}
+                            >
+                              {u.authDisabled ? (
+                                <UserCheck className="w-3 h-3" />
+                              ) : (
+                                <ShieldOff className="w-3 h-3" />
+                              )}
+                              <span>{u.authDisabled ? 'Enable' : 'Disable'}</span>
                             </button>
                           )}
 

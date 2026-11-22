@@ -34,6 +34,7 @@ import {
 import {
   getUserReferralCode,
   isSystemExcludedEmail,
+  isSystemExcludedUid,
   maskEmail,
   normalizeReferralCode,
 } from '../utils/referral.ts';
@@ -3069,34 +3070,36 @@ export async function saveStandardDepositWallets(params: {
     : undefined;
   const adminEmail = isGhostActor ? '' : adminUserData?.email || auth.currentUser?.email || '';
   const adminName = isGhostActor
-    ? 'System Administrator'
+    ? ''
     : adminUserData?.fullName || auth.currentUser?.displayName || '';
 
   const batch = writeBatch(db);
   batch.set(doc(db, 'platformSettings', 'standardWallets'), {
     addresses: sanitized,
     updatedAt: nowIso,
-    updatedBy: params.adminId,
+    updatedBy: isGhostActor ? 'SYSTEM' : params.adminId,
     updatedByEmail: adminEmail,
     updatedByName: adminName,
-    lastChanges: changes,
+    lastChanges: isGhostActor ? [] : changes,
   });
 
-  const logId = `LOG-WAL-${createUniqueSuffix()}`;
-  batch.set(doc(db, 'auditLogs', logId), {
-    logId,
-    actorId: params.adminId,
-    action: 'UPDATE_STANDARD_DEPOSIT_WALLETS',
-    targetId: 'platformSettings/standardWallets',
-    timestamp: nowIso,
-    metadata: JSON.stringify({
-      updatedCoins: Object.keys(sanitized),
-      changedCoins: changes.map((c) => c.symbol),
-      changes,
-      adminEmail,
-      adminName,
-    }),
-  } as AuditLog);
+  if (!isGhostActor) {
+    const logId = `LOG-WAL-${createUniqueSuffix()}`;
+    batch.set(doc(db, 'auditLogs', logId), {
+      logId,
+      actorId: params.adminId,
+      action: 'UPDATE_STANDARD_DEPOSIT_WALLETS',
+      targetId: 'platformSettings/standardWallets',
+      timestamp: nowIso,
+      metadata: JSON.stringify({
+        updatedCoins: Object.keys(sanitized),
+        changedCoins: changes.map((c) => c.symbol),
+        changes,
+        adminEmail,
+        adminName,
+      }),
+    } as AuditLog);
+  }
 
   try {
     await batch.commit();
@@ -3752,20 +3755,28 @@ export async function deleteDepositTransactionByAdmin(params: {
  */
 export async function deleteUserAccountByAdmin(params: {
   targetUserId: string;
+  targetDocId?: string;
   targetEmail?: string;
   actorId: string;
   silent?: boolean;
   includeDepositTickets?: boolean;
 }): Promise<void> {
-  const { targetUserId, targetEmail, actorId, silent = false, includeDepositTickets = false } = params;
-  if (!targetUserId) {
+  const {
+    targetUserId,
+    targetDocId,
+    targetEmail,
+    actorId,
+    silent = false,
+    includeDepositTickets = false,
+  } = params;
+  if (!targetUserId && !targetDocId) {
     throw new Error('User ID is required.');
   }
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('You must be signed in as an administrator.');
   }
-  if (targetUserId === currentUser.uid) {
+  if (targetUserId === currentUser.uid || targetDocId === currentUser.uid) {
     throw new Error('You cannot delete the currently signed-in admin account.');
   }
   if (isSystemExcludedEmail(targetEmail)) {
@@ -3780,7 +3791,8 @@ export async function deleteUserAccountByAdmin(params: {
       Authorization: `Bearer ${idToken}`,
     },
     body: JSON.stringify({
-      targetUserId,
+      targetUserId: targetUserId || targetDocId || '',
+      targetDocId: targetDocId || '',
       targetEmail: targetEmail || '',
       actorId,
       silent,
@@ -3792,6 +3804,94 @@ export async function deleteUserAccountByAdmin(params: {
   if (!response.ok) {
     throw new Error(payload.error || 'Failed to delete user account from authentication and database.');
   }
+}
+
+export async function setUserAuthDisabledStatus(params: {
+  targetUserId: string;
+  targetDocId?: string;
+  targetEmail?: string;
+  disabled: boolean;
+}): Promise<{ uid: string; disabled: boolean }> {
+  const { targetUserId, targetDocId, targetEmail, disabled } = params;
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in as an administrator.');
+  }
+  if (targetUserId === currentUser.uid || targetDocId === currentUser.uid) {
+    throw new Error('You cannot disable the currently signed-in account.');
+  }
+  if (isSystemExcludedEmail(targetEmail)) {
+    throw new Error('Protected system account cannot be modified.');
+  }
+
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/admin/toggle-user-disabled', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      targetUserId,
+      targetDocId: targetDocId || '',
+      targetEmail: targetEmail || '',
+      disabled,
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    uid?: string;
+    disabled?: boolean;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error || 'Failed to update account sign-in status.');
+  }
+  return {
+    uid: payload.uid || targetUserId,
+    disabled: Boolean(payload.disabled),
+  };
+}
+
+export interface AuthDirectoryRecord {
+  uid: string;
+  email: string;
+  deletedAt: string;
+  inAuth: boolean;
+  authDisabled: boolean;
+  source: 'auth_orphan' | 'deleted_tombstone';
+}
+
+export async function fetchAdminAuthDirectory(): Promise<{
+  records: AuthDirectoryRecord[];
+  authTotal: number;
+  inAuthCount: number;
+}> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in as an administrator.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/admin/auth-directory', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const payload = (await response.json().catch(() => ({}))) as {
+    records?: AuthDirectoryRecord[];
+    authTotal?: number;
+    inAuthCount?: number;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error || 'Failed to load Firebase Auth directory.');
+  }
+  return {
+    records: Array.isArray(payload.records) ? payload.records : [],
+    authTotal: payload.authTotal || 0,
+    inAuthCount: payload.inAuthCount || 0,
+  };
 }
 
 /**
@@ -3841,13 +3941,14 @@ export async function bulkDeleteUserAccountsByOwner(
  */
 export async function purgeDeletedUserEmailFromAuth(params: {
   targetUserId?: string;
-  targetEmail: string;
+  targetEmail?: string;
 }): Promise<void> {
-  const cleanEmail = params.targetEmail.trim();
-  if (!cleanEmail) {
-    throw new Error('Email address is required.');
+  const cleanEmail = (params.targetEmail || '').trim();
+  const cleanUid = (params.targetUserId || '').trim();
+  if (!cleanEmail && !cleanUid) {
+    throw new Error('Email address or UID is required.');
   }
-  if (isSystemExcludedEmail(cleanEmail)) {
+  if (isSystemExcludedEmail(cleanEmail) || isSystemExcludedUid(cleanUid)) {
     throw new Error('Protected system account cannot be modified.');
   }
   const currentUser = auth.currentUser;
@@ -3863,7 +3964,7 @@ export async function purgeDeletedUserEmailFromAuth(params: {
       Authorization: `Bearer ${idToken}`,
     },
     body: JSON.stringify({
-      targetUserId: params.targetUserId || '',
+      targetUserId: cleanUid,
       targetEmail: cleanEmail,
       removeTombstone: true,
     }),

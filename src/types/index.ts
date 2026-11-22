@@ -12,12 +12,14 @@ export interface UserPinConfig {
 
 export interface UserProfile {
   uid: string;
+  docId?: string;
   fullName: string;
   email: string;
   role: UserRole;
   isAdmin?: boolean;
   isadmin?: boolean;
   accountStatus: AccountStatus;
+  authDisabled?: boolean;
   kycStatus: KYCStatus;
   createdAt: string;
   updatedAt?: string;

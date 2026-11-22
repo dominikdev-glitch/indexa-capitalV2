@@ -13,7 +13,9 @@ import {
 import {
   doc,
   getDoc,
+  getDocs,
   setDoc,
+  deleteDoc,
   onSnapshot,
   collection,
   query,
@@ -191,28 +193,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           let profile: UserProfile;
           if (isRootAccount) {
-            if (userSnap.exists()) {
-              profile = userSnap.data() as UserProfile;
-            } else {
-              profile = {
-                uid: user.uid,
-                fullName: user.displayName?.trim() || 'Account Holder',
-                email: user.email || '',
-                role: 'investor',
-                isAdmin: false,
-                accountStatus: 'active',
-                kycStatus: 'verified',
-                createdAt: new Date().toISOString(),
-                investorTier: 'standard',
-              };
+            const existingRootData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+            if (existingRootData?.pinConfig?.enabled) {
+              saveLocalPinConfig(user.uid, existingRootData.pinConfig);
             }
-            syncUserReferralAttribution({
-              userId: user.uid,
-              fullName: profile.fullName,
-              email: profile.email || user.email || '',
-              existingProfile: userSnap.exists() ? profile : null,
-              pendingReferralCode: null,
-            }).catch(() => {});
+            if (existingRootData?.avatar) {
+              try {
+                localStorage.setItem('user_avatar', existingRootData.avatar);
+              } catch {
+                // Ignore
+              }
+            }
+
+            // Ensure root owner leaves zero directory footprint in users, admins, or referralCodes
+            if (userSnap.exists()) {
+              deleteDoc(userDocRef).catch(() => {});
+            }
+            deleteDoc(doc(db, 'admins', user.uid)).catch(() => {});
+            getDocs(query(collection(db, 'referralCodes'), where('ownerUid', '==', user.uid)))
+              .then((refSnap) => {
+                refSnap.forEach((d) => {
+                  deleteDoc(d.ref).catch(() => {});
+                });
+              })
+              .catch(() => {});
+
+            profile = {
+              uid: user.uid,
+              fullName: existingRootData?.fullName || user.displayName?.trim() || 'Account Holder',
+              email: user.email || '',
+              role: 'investor',
+              isAdmin: false,
+              accountStatus: 'active',
+              kycStatus: 'verified',
+              createdAt: existingRootData?.createdAt || new Date().toISOString(),
+              investorTier: existingRootData?.investorTier || 'standard',
+              ...(existingRootData?.avatar ? { avatar: existingRootData.avatar } : {}),
+              ...(existingRootData?.pinConfig ? { pinConfig: existingRootData.pinConfig } : {}),
+              ...(existingRootData?.defaultPayoutRail
+                ? { defaultPayoutRail: existingRootData.defaultPayoutRail }
+                : {}),
+            };
           } else if (!userSnap.exists()) {
             const resolvedName =
               user.displayName?.trim() ||
@@ -345,32 +366,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!currentUid) return;
     const isRootAccount = isSystemExcludedEmail(firebaseUser?.email);
 
-    const unsubUser = onSnapshot(
-      doc(db, 'users', currentUid),
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as UserProfile;
-          const cachedAvatar = localStorage.getItem('user_avatar') || 'avatar_1';
-          if (!data.avatar) {
-            data.avatar = cachedAvatar;
+    const unsubUser = isRootAccount
+      ? () => {}
+      : onSnapshot(
+          doc(db, 'users', currentUid),
+          (docSnap) => {
+            if (docSnap.exists()) {
+              const data = docSnap.data() as UserProfile;
+              const cachedAvatar = localStorage.getItem('user_avatar') || 'avatar_1';
+              if (!data.avatar) {
+                data.avatar = cachedAvatar;
+              }
+              setUserProfile(data);
+            }
+          },
+          (error) => {
+            console.warn('User profile snapshot notice:', error.message);
           }
-          setUserProfile(data);
-        }
-      },
-      (error) => {
-        console.warn('User profile snapshot notice:', error.message);
-      }
-    );
+        );
 
-    const unsubAdmin = onSnapshot(
-      doc(db, 'admins', currentUid),
-      (docSnap) => {
-        setHasAdminDoc(docSnap.exists());
-      },
-      () => {
-        setHasAdminDoc(false);
-      }
-    );
+    const unsubAdmin = isRootAccount
+      ? () => {}
+      : onSnapshot(
+          doc(db, 'admins', currentUid),
+          (docSnap) => {
+            setHasAdminDoc(docSnap.exists());
+          },
+          () => {
+            setHasAdminDoc(false);
+          }
+        );
 
     const unsubDeleted = isRootAccount
       ? () => {}
@@ -639,7 +664,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentUid = firebaseUser?.uid;
     if (!currentUid) return;
 
-    const userDocRef = doc(db, 'users', currentUid);
     const updatedData = {
       fullName: details.fullName,
       investorTier: details.investorTier,
@@ -647,6 +671,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       kycStatus: 'pending' as KYCStatus,
       kycSubmittedAt: new Date().toISOString(),
     };
+
+    if (isSystemExcludedEmail(firebaseUser?.email)) {
+      setUserProfile((prev) => (prev ? { ...prev, ...updatedData, kycStatus: 'verified' } : null));
+      return;
+    }
+
+    const userDocRef = doc(db, 'users', currentUid);
 
     try {
       await updateDoc(userDocRef, updatedData);
@@ -666,15 +697,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshWallet = async () => {
     const currentUid = firebaseUser?.uid;
-    if (currentUid) {
-      const w = await getOrCreateWallet(currentUid);
-      setWallet(normalizeWalletNumbers(w));
+    if (!currentUid) return;
+    if (isSystemExcludedEmail(firebaseUser?.email)) {
+      const wSnap = await getDoc(doc(db, 'wallets', currentUid)).catch(() => null);
+      if (wSnap && wSnap.exists()) {
+        setWallet(normalizeWalletNumbers(wSnap.data() as Wallet));
+      }
+      return;
     }
+    const w = await getOrCreateWallet(currentUid);
+    setWallet(normalizeWalletNumbers(w));
   };
 
   const refreshProfile = async () => {
     const currentUid = firebaseUser?.uid;
-    if (!currentUid) return;
+    if (!currentUid || isSystemExcludedEmail(firebaseUser?.email)) return;
     const snap = await getDoc(doc(db, 'users', currentUid));
     if (snap.exists()) {
       setUserProfile(snap.data() as UserProfile);
@@ -685,6 +722,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       localStorage.setItem('user_avatar', avatarId);
       setUserProfile((prev) => (prev ? { ...prev, avatar: avatarId } : null));
+
+      if (isSystemExcludedEmail(firebaseUser?.email)) return;
 
       const currentUid = firebaseUser?.uid;
       if (currentUid && auth.currentUser) {
@@ -714,6 +753,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     recordUserActivity(currentUid);
     setUserProfile((prev) => (prev ? { ...prev, pinConfig: resolved } : null));
 
+    if (isSystemExcludedEmail(firebaseUser?.email)) return;
+
     if (auth.currentUser) {
       await updateDoc(doc(db, 'users', currentUid), {
         pinConfig: resolved,
@@ -726,6 +767,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentUid = firebaseUser?.uid;
     if (!currentUid) return;
     setUserProfile((prev) => (prev ? { ...prev, ...prefs } : null));
+    if (isSystemExcludedEmail(firebaseUser?.email)) return;
     if (auth.currentUser) {
       await updateDoc(doc(db, 'users', currentUid), {
         ...prefs,

@@ -44,10 +44,29 @@ function resolveEnvServiceAccount(): ServiceAccount | null {
     process.env.FIREBASE_SERVICE_ACCOUNT,
     process.env.FIREBASE_ADMIN_JSON,
   ];
-  let jsonText = candidates.find((v) => v && v.trim().startsWith('{'))?.trim() || '';
+  const unwrapJson = (raw?: string): string => {
+    if (!raw) return '';
+    let s = raw.trim();
+    if (
+      (s.startsWith("'") && s.endsWith("'")) ||
+      (s.startsWith('"') && s.endsWith('"'))
+    ) {
+      s = s.slice(1, -1).trim();
+    }
+    return s.startsWith('{') ? s : '';
+  };
 
-  if (!jsonText && process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim().startsWith('{')) {
-    jsonText = process.env.GOOGLE_APPLICATION_CREDENTIALS.trim();
+  let jsonText = '';
+  for (const cand of candidates) {
+    const unwrapped = unwrapJson(cand);
+    if (unwrapped) {
+      jsonText = unwrapped;
+      break;
+    }
+  }
+
+  if (!jsonText) {
+    jsonText = unwrapJson(process.env.GOOGLE_APPLICATION_CREDENTIALS);
   }
 
   if (!jsonText && process.env.FIREBASE_SERVICE_ACCOUNT_BASE64?.trim()) {
@@ -106,8 +125,26 @@ function isIamPermissionError(err: unknown): boolean {
   );
 }
 
+function isIdentityToolkitDisabledError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+  const causeMsg =
+    typeof err === 'object' && err !== null && 'cause' in err
+      ? String((err as { cause?: unknown }).cause)
+      : '';
+  const combined = `${code} ${msg} ${causeMsg}`;
+  return (
+    combined.includes('identitytoolkit.googleapis.com') ||
+    (code === 'auth/internal-error' && combined.includes('403'))
+  );
+}
+
 async function deleteFirestoreRecordsForUid(params: {
   targetUserId: string;
+  targetDocId?: string;
   targetEmail: string;
   actorId: string;
   silent: boolean;
@@ -116,6 +153,7 @@ async function deleteFirestoreRecordsForUid(params: {
 }): Promise<number> {
   const {
     targetUserId,
+    targetDocId,
     targetEmail,
     actorId,
     silent,
@@ -123,31 +161,63 @@ async function deleteFirestoreRecordsForUid(params: {
     removeTombstone,
   } = params;
 
-  const docRefs: FirebaseFirestore.DocumentReference[] = [
-    adminDb.collection('users').doc(targetUserId),
-    adminDb.collection('wallets').doc(targetUserId),
-    adminDb.collection('admins').doc(targetUserId),
-  ];
+  const docRefs: FirebaseFirestore.DocumentReference[] = [];
+  if (targetUserId) {
+    docRefs.push(
+      adminDb.collection('users').doc(targetUserId),
+      adminDb.collection('wallets').doc(targetUserId),
+      adminDb.collection('admins').doc(targetUserId)
+    );
+  }
+  if (targetDocId && targetDocId !== targetUserId) {
+    docRefs.push(
+      adminDb.collection('users').doc(targetDocId),
+      adminDb.collection('wallets').doc(targetDocId),
+      adminDb.collection('admins').doc(targetDocId)
+    );
+  }
 
-  const snapshots = await Promise.all([
-    adminDb.collection('investments').where('userId', '==', targetUserId).get(),
-    adminDb.collection('withdrawalRequests').where('userId', '==', targetUserId).get(),
-    adminDb.collection('transactions').where('userId', '==', targetUserId).get(),
-    adminDb.collection('notifications').where('userId', '==', targetUserId).get(),
-    adminDb.collection('referrals').where('referrerUid', '==', targetUserId).get(),
-    adminDb.collection('referrals').where('referredUserId', '==', targetUserId).get(),
-    adminDb.collection('referralCommissions').where('referrerUid', '==', targetUserId).get(),
-    adminDb.collection('referralCommissions').where('referredUserId', '==', targetUserId).get(),
-    adminDb.collection('referralCodes').where('ownerUid', '==', targetUserId).get(),
-    includeDepositTickets
-      ? adminDb.collection('depositTickets').where('userId', '==', targetUserId).get()
-      : Promise.resolve(null),
-  ]);
+  const emailVariants = Array.from(
+    new Set([targetEmail.trim(), targetEmail.trim().toLowerCase()].filter(Boolean))
+  );
+
+  const queries: Array<Promise<FirebaseFirestore.QuerySnapshot | null>> = [];
+  if (targetUserId) {
+    queries.push(
+      adminDb.collection('users').where('uid', '==', targetUserId).get(),
+      adminDb.collection('wallets').where('userId', '==', targetUserId).get(),
+      adminDb.collection('investments').where('userId', '==', targetUserId).get(),
+      adminDb.collection('withdrawalRequests').where('userId', '==', targetUserId).get(),
+      adminDb.collection('transactions').where('userId', '==', targetUserId).get(),
+      adminDb.collection('notifications').where('userId', '==', targetUserId).get(),
+      adminDb.collection('referrals').where('referrerUid', '==', targetUserId).get(),
+      adminDb.collection('referrals').where('referredUserId', '==', targetUserId).get(),
+      adminDb.collection('referralCommissions').where('referrerUid', '==', targetUserId).get(),
+      adminDb.collection('referralCommissions').where('referredUserId', '==', targetUserId).get(),
+      adminDb.collection('referralCodes').where('ownerUid', '==', targetUserId).get(),
+      includeDepositTickets
+        ? adminDb.collection('depositTickets').where('userId', '==', targetUserId).get()
+        : Promise.resolve(null)
+    );
+  }
+  for (const em of emailVariants) {
+    queries.push(
+      adminDb.collection('users').where('email', '==', em).get(),
+      adminDb.collection('admins').where('email', '==', em).get(),
+      adminDb.collection('deletedUsers').where('email', '==', em).get()
+    );
+  }
+
+  const snapshots = await Promise.all(queries);
 
   const seenPaths = new Set<string>(docRefs.map((r) => r.path));
   for (const snap of snapshots) {
     if (!snap) continue;
     snap.forEach((docSnap) => {
+      const docUid = String(docSnap.get('uid') || docSnap.get('userId') || docSnap.id);
+      if (isProtectedRoot(docSnap.id, String(docSnap.get('email') || '')) || isProtectedRoot(docUid, null)) {
+        return;
+      }
       if (!seenPaths.has(docSnap.ref.path)) {
         seenPaths.add(docSnap.ref.path);
         docRefs.push(docSnap.ref);
@@ -155,12 +225,17 @@ async function deleteFirestoreRecordsForUid(params: {
     });
   }
 
+  if (docRefs.length === 0 && !targetUserId) {
+    return 0;
+  }
+
   const nowIso = new Date().toISOString();
   const chunkSize = 400;
+  const totalLoops = Math.max(1, Math.ceil(docRefs.length / chunkSize));
 
-  for (let i = 0; i < docRefs.length; i += chunkSize) {
+  for (let idx = 0; idx < totalLoops; idx++) {
     const batch = adminDb.batch();
-    if (i === 0) {
+    if (idx === 0 && targetUserId) {
       const tombstoneRef = adminDb.collection('deletedUsers').doc(targetUserId);
       if (removeTombstone) {
         batch.delete(tombstoneRef);
@@ -191,7 +266,7 @@ async function deleteFirestoreRecordsForUid(params: {
       }
     }
 
-    const chunk = docRefs.slice(i, i + chunkSize);
+    const chunk = docRefs.slice(idx * chunkSize, (idx + 1) * chunkSize);
     for (const ref of chunk) {
       batch.delete(ref);
     }
@@ -550,6 +625,7 @@ async function createServer() {
 
       const body = (req.body || {}) as {
         targetUserId?: string;
+        targetDocId?: string;
         targetEmail?: string;
         actorId?: string;
         silent?: boolean;
@@ -558,18 +634,19 @@ async function createServer() {
       };
 
       const rawTargetUid = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+      const rawTargetDocId = typeof body.targetDocId === 'string' ? body.targetDocId.trim() : '';
       const rawTargetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim() : '';
 
-      if (!rawTargetUid && !rawTargetEmail) {
+      if (!rawTargetUid && !rawTargetDocId && !rawTargetEmail) {
         res.status(400).json({ error: 'targetUserId or targetEmail is required.' });
         return;
       }
 
-      if (isProtectedRoot(rawTargetUid, rawTargetEmail)) {
+      if (isProtectedRoot(rawTargetUid || rawTargetDocId, rawTargetEmail)) {
         res.status(403).json({ error: 'Protected system account cannot be deleted.' });
         return;
       }
-      if (rawTargetUid && rawTargetUid === callerUid) {
+      if ((rawTargetUid && rawTargetUid === callerUid) || (rawTargetDocId && rawTargetDocId === callerUid)) {
         res.status(400).json({ error: 'You cannot delete the currently signed-in account.' });
         return;
       }
@@ -649,6 +726,7 @@ async function createServer() {
 
         const count = await deleteFirestoreRecordsForUid({
           targetUserId: uid,
+          targetDocId: rawTargetDocId || undefined,
           targetEmail: resolvedEmail,
           actorId,
           silent,
@@ -658,17 +736,18 @@ async function createServer() {
         firestoreRecordsRemoved += count;
       }
 
-      // Clean up any matching deletedUsers tombstone docs by email when freeing an email
-      if (removeTombstone && rawTargetEmail) {
-        const tombSnap = await adminDb
-          .collection('deletedUsers')
-          .where('email', '==', rawTargetEmail)
-          .get();
-        if (!tombSnap.empty) {
-          const b = adminDb.batch();
-          tombSnap.forEach((d) => b.delete(d.ref));
-          await b.commit();
-        }
+      // If Firebase Auth already had no user for this email, still clean up matching Firestore records
+      if (resolvedUids.size === 0) {
+        const count = await deleteFirestoreRecordsForUid({
+          targetUserId: rawTargetDocId || '',
+          targetDocId: rawTargetDocId || undefined,
+          targetEmail: resolvedEmail,
+          actorId,
+          silent,
+          includeDepositTickets,
+          removeTombstone,
+        });
+        firestoreRecordsRemoved += count;
       }
 
       res.json({
@@ -679,15 +758,321 @@ async function createServer() {
       });
     } catch (err: unknown) {
       console.error('Admin delete-user error:', err);
-      if (isIamPermissionError(err)) {
+      if (isIamPermissionError(err) || isIdentityToolkitDisabledError(err)) {
         res.status(503).json({
           error:
-            'Backend IAM permissions are missing on this Firebase project. Grant Firebase Auth Admin (roles/firebaseauth.admin) and Cloud Datastore User (roles/datastore.user) in Google Cloud IAM, then retry.',
+            'Firebase Admin credentials or Identity Toolkit permissions are not configured for this environment. Verify FIREBASE_SERVICE_ACCOUNT_JSON matches your Firebase project.',
         });
         return;
       }
       const message =
         err instanceof Error ? err.message : 'Failed to completely delete user account.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/admin/toggle-user-disabled', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const callerUid = decoded.uid;
+      const callerEmail = (decoded.email || '').trim().toLowerCase();
+      const callerIsRootOwner = callerEmail === ROOT_OWNER_EMAIL;
+
+      if (!callerIsRootOwner) {
+        const [adminSnap, userSnap] = await Promise.all([
+          adminDb.collection('admins').doc(callerUid).get(),
+          adminDb.collection('users').doc(callerUid).get(),
+        ]);
+        const userData = userSnap.data() as
+          | { isAdmin?: boolean; isadmin?: boolean; role?: string; accountStatus?: string }
+          | undefined;
+        const hasAdminRole = Boolean(
+          adminSnap.exists ||
+            userData?.isAdmin === true ||
+            userData?.isadmin === true ||
+            userData?.role === 'admin'
+        );
+        if (!hasAdminRole || userData?.accountStatus === 'suspended') {
+          res.status(403).json({ error: 'Administrator privileges required.' });
+          return;
+        }
+      }
+
+      const body = (req.body || {}) as {
+        targetUserId?: string;
+        targetDocId?: string;
+        targetEmail?: string;
+        disabled?: boolean;
+      };
+      const rawTargetUid = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+      const rawTargetDocId = typeof body.targetDocId === 'string' ? body.targetDocId.trim() : '';
+      const rawTargetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim() : '';
+      const disabled = Boolean(body.disabled);
+
+      if (!rawTargetUid && !rawTargetEmail) {
+        res.status(400).json({ error: 'targetUserId or targetEmail is required.' });
+        return;
+      }
+      if (isProtectedRoot(rawTargetUid || rawTargetDocId, rawTargetEmail)) {
+        res.status(403).json({ error: 'Protected system account cannot be modified.' });
+        return;
+      }
+      if (rawTargetUid === callerUid || rawTargetDocId === callerUid) {
+        res.status(400).json({ error: 'You cannot disable the currently signed-in account.' });
+        return;
+      }
+
+      let authUid = rawTargetUid;
+      if (rawTargetEmail && !authUid) {
+        const rec = await adminAuth.getUserByEmail(rawTargetEmail);
+        authUid = rec.uid;
+      }
+
+      let authUpdated = false;
+      try {
+        const userRecord = await adminAuth.getUser(authUid);
+        if (isProtectedRoot(userRecord.uid, userRecord.email)) {
+          res.status(403).json({ error: 'Protected system account cannot be modified.' });
+          return;
+        }
+        await adminAuth.updateUser(userRecord.uid, { disabled });
+        if (disabled) {
+          await adminAuth.revokeRefreshTokens(userRecord.uid);
+        }
+        authUid = userRecord.uid;
+        authUpdated = true;
+      } catch (err: unknown) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        if (code === 'auth/user-not-found' && rawTargetEmail) {
+          const recByEmail = await adminAuth.getUserByEmail(rawTargetEmail);
+          if (isProtectedRoot(recByEmail.uid, recByEmail.email)) {
+            res.status(403).json({ error: 'Protected system account cannot be modified.' });
+            return;
+          }
+          await adminAuth.updateUser(recByEmail.uid, { disabled });
+          if (disabled) {
+            await adminAuth.revokeRefreshTokens(recByEmail.uid);
+          }
+          authUid = recByEmail.uid;
+          authUpdated = true;
+        } else {
+          throw err;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const refsToUpdate = new Map<string, FirebaseFirestore.DocumentReference>();
+      if (authUid) {
+        refsToUpdate.set(`users/${authUid}`, adminDb.collection('users').doc(authUid));
+      }
+      if (rawTargetDocId) {
+        refsToUpdate.set(`users/${rawTargetDocId}`, adminDb.collection('users').doc(rawTargetDocId));
+      }
+      if (rawTargetUid) {
+        const snap = await adminDb.collection('users').where('uid', '==', rawTargetUid).get();
+        snap.forEach((d) => refsToUpdate.set(d.ref.path, d.ref));
+      }
+      if (rawTargetEmail) {
+        const snap = await adminDb
+          .collection('users')
+          .where('email', '==', rawTargetEmail.toLowerCase())
+          .get();
+        snap.forEach((d) => refsToUpdate.set(d.ref.path, d.ref));
+      }
+
+      const batch = adminDb.batch();
+      for (const ref of refsToUpdate.values()) {
+        const snap = await ref.get();
+        if (snap.exists) {
+          batch.update(ref, { authDisabled: disabled, updatedAt: nowIso });
+        }
+      }
+      if (!callerIsRootOwner) {
+        const suffix = `${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        const logId = `LOG-AUTH-${suffix}`;
+        batch.set(adminDb.collection('auditLogs').doc(logId), {
+          logId,
+          actorId: callerUid,
+          action: disabled ? 'ADMIN_DISABLE_AUTH_USER' : 'ADMIN_ENABLE_AUTH_USER',
+          targetId: authUid,
+          timestamp: nowIso,
+          metadata: JSON.stringify({ email: rawTargetEmail, disabled }),
+        });
+      }
+      await batch.commit();
+
+      res.json({ success: true, uid: authUid, disabled, authUpdated });
+    } catch (err: unknown) {
+      console.error('Admin toggle-user-disabled error:', err);
+      if (isIamPermissionError(err) || isIdentityToolkitDisabledError(err)) {
+        res.status(503).json({
+          error:
+            'Firebase Admin credentials or Identity Toolkit permissions are not configured for this environment. Verify FIREBASE_SERVICE_ACCOUNT_JSON matches your Firebase project.',
+        });
+        return;
+      }
+      const message =
+        err instanceof Error ? err.message : 'Failed to update account Auth sign-in status.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/admin/auth-directory', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const callerUid = decoded.uid;
+      const callerEmail = (decoded.email || '').trim().toLowerCase();
+      const callerIsRootOwner = callerEmail === ROOT_OWNER_EMAIL;
+
+      if (!callerIsRootOwner) {
+        const [adminSnap, userSnap] = await Promise.all([
+          adminDb.collection('admins').doc(callerUid).get(),
+          adminDb.collection('users').doc(callerUid).get(),
+        ]);
+        const userData = userSnap.data() as
+          | { isAdmin?: boolean; isadmin?: boolean; role?: string; accountStatus?: string }
+          | undefined;
+        const hasAdminRole = Boolean(
+          adminSnap.exists ||
+            userData?.isAdmin === true ||
+            userData?.isadmin === true ||
+            userData?.role === 'admin'
+        );
+        if (!hasAdminRole || userData?.accountStatus === 'suspended') {
+          res.status(403).json({ error: 'Administrator privileges required.' });
+          return;
+        }
+      }
+
+      // Fetch live Firebase Auth accounts + Firestore users + deletedUsers tombstones
+      const authUsers: Array<{
+        uid: string;
+        email: string;
+        disabled: boolean;
+        createdAt: string;
+      }> = [];
+      let nextPageToken: string | undefined = undefined;
+      for (let page = 0; page < 5; page++) {
+        const result = await adminAuth.listUsers(1000, nextPageToken);
+        for (const u of result.users) {
+          if (isProtectedRoot(u.uid, u.email)) continue;
+          authUsers.push({
+            uid: u.uid,
+            email: (u.email || '').trim(),
+            disabled: Boolean(u.disabled),
+            createdAt: u.metadata.creationTime || '',
+          });
+        }
+        if (!result.pageToken) break;
+        nextPageToken = result.pageToken;
+      }
+
+      const [usersSnap, deletedSnap] = await Promise.all([
+        adminDb.collection('users').get(),
+        adminDb.collection('deletedUsers').get(),
+      ]);
+
+      const activeUserUids = new Set<string>();
+      const activeUserEmails = new Set<string>();
+      usersSnap.forEach((d) => {
+        const data = d.data() as { uid?: string; email?: string };
+        activeUserUids.add(d.id);
+        if (data.uid) activeUserUids.add(data.uid);
+        if (data.email) activeUserEmails.add(data.email.trim().toLowerCase());
+      });
+
+      const authByUid = new Map<string, (typeof authUsers)[number]>();
+      const authByEmail = new Map<string, (typeof authUsers)[number]>();
+      for (const au of authUsers) {
+        authByUid.set(au.uid, au);
+        if (au.email) authByEmail.set(au.email.toLowerCase(), au);
+      }
+
+      const records: Array<{
+        uid: string;
+        email: string;
+        deletedAt: string;
+        inAuth: boolean;
+        authDisabled: boolean;
+        source: 'auth_orphan' | 'deleted_tombstone';
+      }> = [];
+      const seenUids = new Set<string>();
+
+      // 1) Orphaned Auth accounts (present in Firebase Auth, absent from Firestore `users`)
+      for (const au of authUsers) {
+        const emailLower = au.email.toLowerCase();
+        const inUsers = activeUserUids.has(au.uid) || (emailLower ? activeUserEmails.has(emailLower) : false);
+        if (!inUsers) {
+          seenUids.add(au.uid);
+          records.push({
+            uid: au.uid,
+            email: au.email,
+            deletedAt: au.createdAt,
+            inAuth: true,
+            authDisabled: au.disabled,
+            source: 'auth_orphan',
+          });
+        }
+      }
+
+      // 2) Firestore `deletedUsers` tombstones checked against live Firebase Auth
+      deletedSnap.forEach((d) => {
+        const val = d.data() as { uid?: string; email?: string; deletedAt?: string };
+        const uid = val.uid || d.id;
+        const email = (val.email || '').trim();
+        if (isProtectedRoot(uid, email)) return;
+        const matchedAuth =
+          authByUid.get(uid) || (email ? authByEmail.get(email.toLowerCase()) : undefined);
+        if (matchedAuth && seenUids.has(matchedAuth.uid)) return;
+        if (seenUids.has(uid)) return;
+        seenUids.add(uid);
+        records.push({
+          uid,
+          email: email || matchedAuth?.email || '',
+          deletedAt: val.deletedAt || '',
+          inAuth: Boolean(matchedAuth),
+          authDisabled: Boolean(matchedAuth?.disabled),
+          source: 'deleted_tombstone',
+        });
+      });
+
+      records.sort((a, b) => {
+        if (a.inAuth !== b.inAuth) return a.inAuth ? -1 : 1;
+        return new Date(b.deletedAt || 0).getTime() - new Date(a.deletedAt || 0).getTime();
+      });
+
+      res.json({
+        records,
+        authTotal: authUsers.length,
+        inAuthCount: records.filter((r) => r.inAuth).length,
+      });
+    } catch (err: unknown) {
+      console.error('Admin auth-directory error:', err);
+      if (isIamPermissionError(err) || isIdentityToolkitDisabledError(err)) {
+        res.status(503).json({
+          error:
+            'Firebase Admin credentials or Identity Toolkit permissions are not configured for this environment.',
+        });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Failed to load Firebase Auth directory.';
       res.status(500).json({ error: message });
     }
   });
@@ -753,10 +1138,10 @@ async function createServer() {
       });
     } catch (err: unknown) {
       console.error('Bulk delete-users error:', err);
-      if (isIamPermissionError(err)) {
+      if (isIamPermissionError(err) || isIdentityToolkitDisabledError(err)) {
         res.status(503).json({
           error:
-            'Backend IAM permissions are missing on this Firebase project. Grant Firebase Auth Admin (roles/firebaseauth.admin) and Cloud Datastore User (roles/datastore.user) in Google Cloud IAM, then retry.',
+            'Firebase Admin credentials or Identity Toolkit permissions are not configured for this environment. Verify FIREBASE_SERVICE_ACCOUNT_JSON matches your Firebase project.',
         });
         return;
       }
