@@ -606,14 +606,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }),
     });
 
-    const payload = (await res.json().catch(() => ({}))) as {
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const rawText = await res.text();
+    if (contentType.includes('text/html') || rawText.trim().startsWith('<')) {
+      localStorage.removeItem(PENDING_SIGNUP_NAME_KEY);
+      throw new Error(
+        'Registration server endpoint is unavailable (received HTML instead of JSON). Deploy this app as a Node Web Service running server.ts.'
+      );
+    }
+
+    let payload: {
       ok?: boolean;
       mode?: 'custom_token' | 'verified_client';
       customToken?: string;
       error?: string;
-    };
+    } = {};
+    try {
+      payload = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      payload = {};
+    }
 
-    if (!res.ok) {
+    if (!res.ok || !payload.ok) {
       localStorage.removeItem(PENDING_SIGNUP_NAME_KEY);
       throw new Error(payload.error || 'Could not create account. Please try again.');
     }

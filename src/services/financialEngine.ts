@@ -3749,6 +3749,34 @@ export async function deleteDepositTransactionByAdmin(params: {
   }
 }
 
+async function parseJsonApiResponse<T extends { error?: string }>(
+  response: Response,
+  fallbackError: string
+): Promise<T> {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const rawText = await response.text();
+  const trimmed = rawText.trim();
+
+  if (contentType.includes('text/html') || trimmed.startsWith('<')) {
+    throw new Error(
+      'Backend API is not running on this host (received HTML page instead of API JSON). If hosted on Render, deploy as a Web Service running server.ts rather than a Static Site.'
+    );
+  }
+
+  let payload: T;
+  try {
+    payload = (trimmed ? JSON.parse(trimmed) : {}) as T;
+  } catch {
+    throw new Error(fallbackError);
+  }
+
+  if (!response.ok) {
+    throw new Error(payload.error || fallbackError);
+  }
+
+  return payload;
+}
+
 /**
  * Permanently delete a user account from BOTH Firebase Authentication (freeing their email
  * for future registration) and Firestore via the server-side Firebase Admin SDK endpoint.
@@ -3800,9 +3828,12 @@ export async function deleteUserAccountByAdmin(params: {
     }),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string };
-  if (!response.ok) {
-    throw new Error(payload.error || 'Failed to delete user account from authentication and database.');
+  const payload = await parseJsonApiResponse<{ success?: boolean; error?: string }>(
+    response,
+    'Failed to delete user account from authentication and database.'
+  );
+  if (!payload.success) {
+    throw new Error(payload.error || 'Server did not confirm account deletion.');
   }
 }
 
@@ -3839,13 +3870,14 @@ export async function setUserAuthDisabledStatus(params: {
     }),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as {
+  const payload = await parseJsonApiResponse<{
+    success?: boolean;
     uid?: string;
     disabled?: boolean;
     error?: string;
-  };
-  if (!response.ok) {
-    throw new Error(payload.error || 'Failed to update account sign-in status.');
+  }>(response, 'Failed to update account sign-in status.');
+  if (!payload.success) {
+    throw new Error(payload.error || 'Server did not confirm sign-in status update.');
   }
   return {
     uid: payload.uid || targetUserId,
@@ -3878,17 +3910,17 @@ export async function fetchAdminAuthDirectory(): Promise<{
       Authorization: `Bearer ${idToken}`,
     },
   });
-  const payload = (await response.json().catch(() => ({}))) as {
+  const payload = await parseJsonApiResponse<{
     records?: AuthDirectoryRecord[];
     authTotal?: number;
     inAuthCount?: number;
     error?: string;
-  };
-  if (!response.ok) {
-    throw new Error(payload.error || 'Failed to load Firebase Auth directory.');
+  }>(response, 'Failed to load Firebase Auth directory.');
+  if (!Array.isArray(payload.records)) {
+    throw new Error(payload.error || 'Invalid Firebase Auth directory response.');
   }
   return {
-    records: Array.isArray(payload.records) ? payload.records : [],
+    records: payload.records,
     authTotal: payload.authTotal || 0,
     inAuthCount: payload.inAuthCount || 0,
   };
@@ -3921,13 +3953,14 @@ export async function bulkDeleteUserAccountsByOwner(
     body: JSON.stringify({ targets: safeTargets }),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as {
+  const payload = await parseJsonApiResponse<{
+    success?: boolean;
     deletedAccounts?: number;
     totalRecordsRemoved?: number;
     error?: string;
-  };
-  if (!response.ok) {
-    throw new Error(payload.error || 'Bulk delete request failed.');
+  }>(response, 'Bulk delete request failed.');
+  if (!payload.success) {
+    throw new Error(payload.error || 'Server did not confirm bulk deletion.');
   }
   return {
     deletedAccounts: payload.deletedAccounts || 0,
@@ -3970,9 +4003,12 @@ export async function purgeDeletedUserEmailFromAuth(params: {
     }),
   });
 
-  const payload = (await response.json().catch(() => ({}))) as { error?: string };
-  if (!response.ok) {
-    throw new Error(payload.error || 'Failed to clear email from Firebase Authentication.');
+  const payload = await parseJsonApiResponse<{ success?: boolean; error?: string }>(
+    response,
+    'Failed to clear email from Firebase Authentication.'
+  );
+  if (!payload.success) {
+    throw new Error(payload.error || 'Server did not confirm Firebase Authentication removal.');
   }
 }
 

@@ -32,7 +32,15 @@ export const HumanCheckField: React.FC<HumanCheckFieldProps> = ({
     setAnswer('');
     try {
       const res = await fetch('/api/auth/challenge', { cache: 'no-store' });
-      if (!res.ok) throw new Error('Could not load security check');
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (!res.ok || contentType.includes('text/html')) {
+        if (contentType.includes('text/html')) {
+          console.error(
+            'Security check failed: /api/auth/challenge returned HTML instead of JSON. Ensure the domain routes to the Node Web Service running server.ts rather than a Static Site.'
+          );
+        }
+        throw new Error('Could not load security check');
+      }
       const data = (await res.json()) as { prompt?: string; token?: string };
       if (!data.prompt || !data.token) throw new Error('Invalid security check');
       setPrompt(data.prompt);

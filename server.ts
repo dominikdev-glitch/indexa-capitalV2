@@ -14,7 +14,10 @@ import { getFirestore } from 'firebase-admin/firestore';
 
 dotenv.config();
 if (fs.existsSync('/etc/secrets/.env')) {
-  dotenv.config({ path: '/etc/secrets/.env' });
+  const secretEnvRaw = fs.readFileSync('/etc/secrets/.env', 'utf8').trim();
+  if (!secretEnvRaw.startsWith('{')) {
+    dotenv.config({ path: '/etc/secrets/.env' });
+  }
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -38,48 +41,105 @@ function loadFirebaseConfig(): FirebaseAppletConfig {
   return parsed;
 }
 
-function resolveEnvServiceAccount(): ServiceAccount | null {
-  const candidates = [
+function tryParseServiceAccountJson(raw?: string | null): (ServiceAccount & { private_key?: string }) | null {
+  if (!raw) return null;
+  let s = raw.trim();
+  if (
+    (s.startsWith("'") && s.endsWith("'")) ||
+    (s.startsWith('"') && s.endsWith('"'))
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(s) as ServiceAccount & {
+      type?: string;
+      private_key?: string;
+      client_email?: string;
+    };
+    if (!parsed || typeof parsed !== 'object' || !parsed.private_key || !parsed.client_email) {
+      return null;
+    }
+    parsed.private_key = String(parsed.private_key).replace(/\\n/g, '\n');
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function resolveEnvServiceAccount(): (ServiceAccount & { private_key?: string; client_email?: string }) | null {
+  const envCandidates = [
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
     process.env.FIREBASE_SERVICE_ACCOUNT,
     process.env.FIREBASE_ADMIN_JSON,
+    process.env.FIREBASE_ADMIN_SDK_JSON,
+    process.env.FIREBASE_KEY_JSON,
+    process.env.SERVICE_ACCOUNT_JSON,
+    process.env.GOOGLE_APPLICATION_CREDENTIALS,
   ];
-  const unwrapJson = (raw?: string): string => {
-    if (!raw) return '';
-    let s = raw.trim();
-    if (
-      (s.startsWith("'") && s.endsWith("'")) ||
-      (s.startsWith('"') && s.endsWith('"'))
-    ) {
-      s = s.slice(1, -1).trim();
-    }
-    return s.startsWith('{') ? s : '';
-  };
 
-  let jsonText = '';
-  for (const cand of candidates) {
-    const unwrapped = unwrapJson(cand);
-    if (unwrapped) {
-      jsonText = unwrapped;
-      break;
+  for (const cand of envCandidates) {
+    if (!cand) continue;
+    const trimmed = cand.trim();
+    const directParsed = tryParseServiceAccountJson(trimmed);
+    if (directParsed) return directParsed;
+
+    // Also support GOOGLE_APPLICATION_CREDENTIALS (or similar) pointing to a file path on disk (e.g. /etc/secrets/...)
+    if (!trimmed.startsWith('{') && fs.existsSync(trimmed) && fs.statSync(trimmed).isFile()) {
+      try {
+        const fileParsed = tryParseServiceAccountJson(fs.readFileSync(trimmed, 'utf8'));
+        if (fileParsed) return fileParsed;
+      } catch {
+        // Ignore unreadable file
+      }
     }
   }
 
-  if (!jsonText) {
-    jsonText = unwrapJson(process.env.GOOGLE_APPLICATION_CREDENTIALS);
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_BASE64?.trim()) {
+    try {
+      const decoded = Buffer.from(process.env.FIREBASE_SERVICE_ACCOUNT_BASE64.trim(), 'base64').toString('utf8');
+      const b64Parsed = tryParseServiceAccountJson(decoded);
+      if (b64Parsed) return b64Parsed;
+    } catch {
+      // Ignore malformed base64
+    }
   }
 
-  if (!jsonText && process.env.FIREBASE_SERVICE_ACCOUNT_BASE64?.trim()) {
-    jsonText = Buffer.from(process.env.FIREBASE_SERVICE_ACCOUNT_BASE64.trim(), 'base64').toString('utf8');
+  // Auto-detect Render Secret Files in /etc/secrets (including raw JSON uploaded as `.env` or `*.json`)
+  const secretDirs = ['/etc/secrets', __dirname];
+  for (const dir of secretDirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const entries = fs.readdirSync(dir);
+      for (const name of entries) {
+        if (
+          dir === __dirname &&
+          !name.endsWith('.json') &&
+          name !== '.env'
+        ) {
+          continue;
+        }
+        if (
+          name === 'package.json' ||
+          name === 'package-lock.json' ||
+          name === 'tsconfig.json' ||
+          name === 'firebase-applet-config.json' ||
+          name === 'firebase-blueprint.json' ||
+          name === 'metadata.json'
+        ) {
+          continue;
+        }
+        const fullPath = path.join(dir, name);
+        if (!fs.statSync(fullPath).isFile()) continue;
+        const parsed = tryParseServiceAccountJson(fs.readFileSync(fullPath, 'utf8'));
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Ignore unreadable directory
+    }
   }
 
-  if (!jsonText) return null;
-
-  const parsed = JSON.parse(jsonText) as ServiceAccount & { private_key?: string };
-  if (typeof parsed.private_key === 'string') {
-    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
-  }
-  return parsed;
+  return null;
 }
 
 const firebaseConfig = loadFirebaseConfig();
@@ -1151,7 +1211,11 @@ async function createServer() {
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      adminConfigured: Boolean(envServiceAccount),
+      projectId: firebaseConfig.projectId,
+    });
   });
 
   const isProd = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
