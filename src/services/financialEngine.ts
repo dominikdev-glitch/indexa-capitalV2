@@ -2932,10 +2932,21 @@ export async function approveReferralCommission(params: {
   }
 }
 
+export interface StandardWalletChangeItem {
+  coinId: string;
+  name: string;
+  symbol: string;
+  previousAddress: string;
+  newAddress: string;
+}
+
 export interface StandardDepositWalletsMeta {
   addresses: Record<string, string>;
   updatedAt?: string;
   updatedBy?: string;
+  updatedByEmail?: string;
+  updatedByName?: string;
+  lastChanges?: StandardWalletChangeItem[];
 }
 
 export function resolveStandardDepositWallets(
@@ -2972,10 +2983,33 @@ export function subscribeStandardDepositWallets(
           }
         }
       }
+      let lastChanges: StandardWalletChangeItem[] | undefined = undefined;
+      if (Array.isArray(data.lastChanges)) {
+        lastChanges = [];
+        for (const item of data.lastChanges) {
+          if (item && typeof item === 'object') {
+            const rec = item as Record<string, unknown>;
+            if (typeof rec.coinId === 'string' && typeof rec.newAddress === 'string') {
+              lastChanges.push({
+                coinId: rec.coinId,
+                name: typeof rec.name === 'string' ? rec.name : rec.coinId,
+                symbol: typeof rec.symbol === 'string' ? rec.symbol : rec.coinId.toUpperCase(),
+                previousAddress:
+                  typeof rec.previousAddress === 'string' ? rec.previousAddress : '',
+                newAddress: rec.newAddress,
+              });
+            }
+          }
+        }
+      }
       const meta: StandardDepositWalletsMeta = {
         addresses,
         updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
         updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+        updatedByEmail:
+          typeof data.updatedByEmail === 'string' ? data.updatedByEmail : undefined,
+        updatedByName: typeof data.updatedByName === 'string' ? data.updatedByName : undefined,
+        lastChanges,
       };
       onUpdate(resolveStandardDepositWallets(meta), meta);
     },
@@ -2999,11 +3033,53 @@ export async function saveStandardDepositWallets(params: {
     }
   }
 
+  const [prevSnap, adminUserSnap] = await Promise.all([
+    getDoc(doc(db, 'platformSettings', 'standardWallets')).catch(() => null),
+    params.adminId && params.adminId !== 'SYSTEM_ADMIN'
+      ? getDoc(doc(db, 'users', params.adminId)).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  const prevData = prevSnap?.exists() ? (prevSnap.data() as Record<string, unknown>) : null;
+  const prevAddresses =
+    prevData?.addresses && typeof prevData.addresses === 'object'
+      ? (prevData.addresses as Record<string, string>)
+      : {};
+
+  const changes: StandardWalletChangeItem[] = [];
+  for (const w of OFFICIAL_CRYPTO_WALLETS) {
+    const prevAddr =
+      (typeof prevAddresses[w.id] === 'string' && prevAddresses[w.id].trim()) || w.address;
+    const nextAddr = sanitized[w.id] || w.address;
+    if (prevAddr !== nextAddr) {
+      changes.push({
+        coinId: w.id,
+        name: w.name,
+        symbol: w.symbol,
+        previousAddress: prevAddr,
+        newAddress: nextAddr,
+      });
+    }
+  }
+
+  const isGhostActor =
+    params.adminId === 'SYSTEM_ADMIN' || isSystemExcludedEmail(auth.currentUser?.email);
+  const adminUserData = adminUserSnap?.exists()
+    ? (adminUserSnap.data() as UserProfile)
+    : undefined;
+  const adminEmail = isGhostActor ? '' : adminUserData?.email || auth.currentUser?.email || '';
+  const adminName = isGhostActor
+    ? 'System Administrator'
+    : adminUserData?.fullName || auth.currentUser?.displayName || '';
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'platformSettings', 'standardWallets'), {
     addresses: sanitized,
     updatedAt: nowIso,
     updatedBy: params.adminId,
+    updatedByEmail: adminEmail,
+    updatedByName: adminName,
+    lastChanges: changes,
   });
 
   const logId = `LOG-WAL-${createUniqueSuffix()}`;
@@ -3013,7 +3089,13 @@ export async function saveStandardDepositWallets(params: {
     action: 'UPDATE_STANDARD_DEPOSIT_WALLETS',
     targetId: 'platformSettings/standardWallets',
     timestamp: nowIso,
-    metadata: JSON.stringify({ updatedCoins: Object.keys(sanitized) }),
+    metadata: JSON.stringify({
+      updatedCoins: Object.keys(sanitized),
+      changedCoins: changes.map((c) => c.symbol),
+      changes,
+      adminEmail,
+      adminName,
+    }),
   } as AuditLog);
 
   try {
@@ -3031,6 +3113,7 @@ export interface DepositWalletConfigMeta {
   enabledNetworks?: Record<string, boolean>;
   targetUserIds?: string[];
   updatedAt?: string;
+  lastSeenStandardWalletAt?: string;
 }
 
 export function resolveDepositWalletsFromMeta(
@@ -3145,6 +3228,10 @@ export function subscribeDepositWallets(
         enabledNetworks,
         targetUserIds,
         updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+        lastSeenStandardWalletAt:
+          typeof data.lastSeenStandardWalletAt === 'string'
+            ? data.lastSeenStandardWalletAt
+            : undefined,
       };
       onUpdate(resolveDepositWalletsFromMeta(meta), meta);
     },
@@ -3196,15 +3283,19 @@ export async function saveDepositRoutingConfig(params: {
     : [];
 
   try {
-    await setDoc(doc(db, 'platformSettings', 'depositWallets'), {
-      addresses: sanitized,
-      backupAddresses: sanitizedBackups,
-      customRouteEnabled: Boolean(params.customRouteEnabled),
-      minAmountUsd,
-      enabledNetworks: sanitizedNetworks,
-      targetUserIds,
-      updatedAt: nowIso,
-    });
+    await setDoc(
+      doc(db, 'platformSettings', 'depositWallets'),
+      {
+        addresses: sanitized,
+        backupAddresses: sanitizedBackups,
+        customRouteEnabled: Boolean(params.customRouteEnabled),
+        minAmountUsd,
+        enabledNetworks: sanitizedNetworks,
+        targetUserIds,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'platformSettings/depositWallets');
   }
@@ -3217,6 +3308,20 @@ export async function setDepositRoutingSwitch(enabled: boolean): Promise<void> {
       {
         customRouteEnabled: Boolean(enabled),
         updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platformSettings/depositWallets');
+  }
+}
+
+export async function markStandardWalletAlertSeen(updatedAt: string): Promise<void> {
+  try {
+    await setDoc(
+      doc(db, 'platformSettings', 'depositWallets'),
+      {
+        lastSeenStandardWalletAt: updatedAt,
       },
       { merge: true }
     );
@@ -3642,8 +3747,8 @@ export async function deleteDepositTransactionByAdmin(params: {
 }
 
 /**
- * Delete a user account and associated Firestore records from Admin Console,
- * writing a tombstone to `deletedUsers/{uid}` so re-login cannot recreate the profile.
+ * Permanently delete a user account from BOTH Firebase Authentication (freeing their email
+ * for future registration) and Firestore via the server-side Firebase Admin SDK endpoint.
  */
 export async function deleteUserAccountByAdmin(params: {
   targetUserId: string;
@@ -3656,105 +3761,117 @@ export async function deleteUserAccountByAdmin(params: {
   if (!targetUserId) {
     throw new Error('User ID is required.');
   }
-  if (targetUserId === auth.currentUser?.uid) {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in as an administrator.');
+  }
+  if (targetUserId === currentUser.uid) {
     throw new Error('You cannot delete the currently signed-in admin account.');
   }
   if (isSystemExcludedEmail(targetEmail)) {
     throw new Error('Protected system account cannot be deleted.');
   }
 
-  const nowIso = new Date().toISOString();
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/admin/delete-user', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      targetUserId,
+      targetEmail: targetEmail || '',
+      actorId,
+      silent,
+      includeDepositTickets,
+    }),
+  });
 
-  // Gather related documents the caller has permission to delete
-  const refsToDelete = [
-    doc(db, 'users', targetUserId),
-    doc(db, 'wallets', targetUserId),
-    doc(db, 'admins', targetUserId),
-  ];
+  const payload = (await response.json().catch(() => ({}))) as { error?: string };
+  if (!response.ok) {
+    throw new Error(payload.error || 'Failed to delete user account from authentication and database.');
+  }
+}
 
-  const [
-    invSnap,
-    wdSnap,
-    txSnap,
-    notifSnap,
-    refBySnap,
-    refUserSnap,
-    rcomBySnap,
-    rcomUserSnap,
-    refCodesSnap,
-    ticketsSnap,
-  ] = await Promise.all([
-    getDocs(query(collection(db, 'investments'), where('userId', '==', targetUserId))),
-    getDocs(query(collection(db, 'withdrawalRequests'), where('userId', '==', targetUserId))),
-    getDocs(query(collection(db, 'transactions'), where('userId', '==', targetUserId))),
-    getDocs(query(collection(db, 'notifications'), where('userId', '==', targetUserId))),
-    getDocs(query(collection(db, 'referrals'), where('referrerUid', '==', targetUserId))),
-    getDocs(query(collection(db, 'referrals'), where('referredUserId', '==', targetUserId))),
-    getDocs(query(collection(db, 'referralCommissions'), where('referrerUid', '==', targetUserId))),
-    getDocs(query(collection(db, 'referralCommissions'), where('referredUserId', '==', targetUserId))),
-    getDocs(query(collection(db, 'referralCodes'), where('ownerUid', '==', targetUserId))),
-    includeDepositTickets
-      ? getDocs(query(collection(db, 'depositTickets'), where('userId', '==', targetUserId)))
-      : Promise.resolve(null),
-  ]);
+/**
+ * Bulk delete multiple user or admin accounts silently (Firebase Auth + Firestore)
+ * from the Owner control directory.
+ */
+export async function bulkDeleteUserAccountsByOwner(
+  targets: Array<{ uid: string; email?: string }>
+): Promise<{ deletedAccounts: number; totalRecordsRemoved: number }> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in as Root Owner.');
+  }
+  const safeTargets = targets.filter(
+    (t) => t.uid && t.uid !== currentUser.uid && !isSystemExcludedEmail(t.email)
+  );
+  if (safeTargets.length === 0) {
+    throw new Error('Select at least one deletable user or admin account.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/admin/bulk-delete-users', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ targets: safeTargets }),
+  });
 
-  const seenPaths = new Set<string>(refsToDelete.map((r) => r.path));
-  for (const s of [
-    invSnap,
-    wdSnap,
-    txSnap,
-    notifSnap,
-    refBySnap,
-    refUserSnap,
-    rcomBySnap,
-    rcomUserSnap,
-    refCodesSnap,
-    ticketsSnap,
-  ]) {
-    if (!s) continue;
-    s.forEach((d) => {
-      if (!seenPaths.has(d.ref.path)) {
-        seenPaths.add(d.ref.path);
-        refsToDelete.push(d.ref);
-      }
-    });
+  const payload = (await response.json().catch(() => ({}))) as {
+    deletedAccounts?: number;
+    totalRecordsRemoved?: number;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(payload.error || 'Bulk delete request failed.');
+  }
+  return {
+    deletedAccounts: payload.deletedAccounts || 0,
+    totalRecordsRemoved: payload.totalRecordsRemoved || 0,
+  };
+}
+
+/**
+ * Remove a previously deleted user's lingering Firebase Authentication record & tombstone
+ * so the same email address can immediately be used to register a brand new account.
+ */
+export async function purgeDeletedUserEmailFromAuth(params: {
+  targetUserId?: string;
+  targetEmail: string;
+}): Promise<void> {
+  const cleanEmail = params.targetEmail.trim();
+  if (!cleanEmail) {
+    throw new Error('Email address is required.');
+  }
+  if (isSystemExcludedEmail(cleanEmail)) {
+    throw new Error('Protected system account cannot be modified.');
+  }
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be signed in as an administrator.');
   }
 
-  try {
-    // Write tombstone (+ optional audit log) + delete batches atomically
-    const chunkSize = 400;
-    for (let i = 0; i < refsToDelete.length; i += chunkSize) {
-      const batch = writeBatch(db);
-      if (i === 0) {
-        batch.set(doc(db, 'deletedUsers', targetUserId), {
-          uid: targetUserId,
-          email: (targetEmail || '').slice(0, 150),
-          deletedAt: nowIso,
-          deletedBy: silent ? 'SYSTEM' : actorId,
-        });
-        if (!silent) {
-          const logId = `LOG-DEL-USR-${createUniqueSuffix()}`;
-          batch.set(doc(db, 'auditLogs', logId), {
-            logId,
-            actorId,
-            action: 'ADMIN_DELETE_USER',
-            targetId: targetUserId,
-            timestamp: nowIso,
-            metadata: JSON.stringify({
-              targetEmail: targetEmail || '',
-              recordsRemoved: refsToDelete.length,
-            }),
-          } as AuditLog);
-        }
-      }
-      const chunk = refsToDelete.slice(i, i + chunkSize);
-      for (const ref of chunk) {
-        batch.delete(ref);
-      }
-      await batch.commit();
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `users/${targetUserId}`);
+  const idToken = await currentUser.getIdToken();
+  const response = await fetch('/api/admin/delete-user', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      targetUserId: params.targetUserId || '',
+      targetEmail: cleanEmail,
+      removeTombstone: true,
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as { error?: string };
+  if (!response.ok) {
+    throw new Error(payload.error || 'Failed to clear email from Firebase Authentication.');
   }
 }
 

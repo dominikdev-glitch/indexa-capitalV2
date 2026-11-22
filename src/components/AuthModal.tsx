@@ -7,6 +7,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
+import { HumanCheckField, HumanCheckValue } from './HumanCheckField.tsx';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
   normalizeReferralCode,
@@ -36,13 +37,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [referralCode, setReferralCode] = useState<string>(() => resolveActiveReferralCode());
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [humanCheck, setHumanCheck] = useState<HumanCheckValue>({
+    challengeToken: '',
+    answer: '',
+    honeypot: '',
+    ready: false,
+  });
+  const [challengeRefresh, setChallengeRefresh] = useState(0);
 
   if (!isOpen) return null;
 
   const handleSubmitEmail = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setErrorMessage(null);
+    if (mode === 'register' && !humanCheck.ready) {
+      setErrorMessage('Please complete the human verification security check.');
+      return;
+    }
+    setLoading(true);
     try {
       if (mode === 'login') {
         await signInWithEmail(email, password);
@@ -52,6 +64,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           email,
           password,
           referralCode: normalizeReferralCode(referralCode) || undefined,
+          challengeToken: humanCheck.challengeToken,
+          challengeAnswer: humanCheck.answer,
+          honeypot: humanCheck.honeypot,
         });
       }
       triggerHurrayEffect({
@@ -63,6 +78,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClose();
     } catch (err) {
       setErrorMessage(formatFirebaseAuthError(err));
+      if (mode === 'register') {
+        setChallengeRefresh((n) => n + 1);
+      }
     } finally {
       setLoading(false);
     }
@@ -180,6 +198,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono uppercase text-white placeholder-[#52525B] focus:outline-none transition"
               />
             </div>
+          )}
+
+          {mode === 'register' && (
+            <HumanCheckField
+              compact
+              refreshSignal={challengeRefresh}
+              onChange={setHumanCheck}
+            />
           )}
 
           <button

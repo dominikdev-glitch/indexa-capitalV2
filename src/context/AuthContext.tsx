@@ -4,6 +4,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithEmailAndPassword,
+  signInWithCustomToken,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   updateProfile,
@@ -84,6 +85,9 @@ interface AuthContextType {
     email: string;
     password: string;
     referralCode?: string;
+    challengeToken?: string;
+    challengeAnswer?: string;
+    honeypot?: string;
   }) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -552,6 +556,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     email: string;
     password: string;
     referralCode?: string;
+    challengeToken?: string;
+    challengeAnswer?: string;
+    honeypot?: string;
   }) => {
     const trimmedName = params.fullName.trim();
     if (trimmedName) {
@@ -559,6 +566,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     if (params.referralCode?.trim()) {
       savePendingReferralCode(params.referralCode);
+    }
+
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: trimmedName,
+        email: params.email.trim(),
+        password: params.password,
+        challengeToken: params.challengeToken || '',
+        challengeAnswer: params.challengeAnswer || '',
+        honeypot: params.honeypot || '',
+      }),
+    });
+
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      mode?: 'custom_token' | 'verified_client';
+      customToken?: string;
+      error?: string;
+    };
+
+    if (!res.ok) {
+      localStorage.removeItem(PENDING_SIGNUP_NAME_KEY);
+      throw new Error(payload.error || 'Could not create account. Please try again.');
+    }
+
+    if (payload.mode === 'custom_token' && payload.customToken) {
+      await signInWithCustomToken(auth, payload.customToken);
+      return;
     }
 
     const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);

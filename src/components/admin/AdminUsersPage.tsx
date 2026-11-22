@@ -8,8 +8,14 @@ import {
   Trash2,
   Ban,
   CheckCircle2,
+  MailCheck,
 } from 'lucide-react';
-import { roundCurrency } from '../../services/financialEngine.ts';
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from '../../firebase/config.ts';
+import {
+  roundCurrency,
+  purgeDeletedUserEmailFromAuth,
+} from '../../services/financialEngine.ts';
 import { UserProfile } from '../../types/index.ts';
 import { AdminSharedData } from './adminTypes.ts';
 
@@ -36,6 +42,74 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
   const [filter, setFilter] = useState<'all' | 'active' | 'admins' | 'suspended'>('all');
   const [search, setSearch] = useState('');
   const [inspectUser, setInspectUser] = useState<UserProfile | null>(null);
+  const [showPurgeModal, setShowPurgeModal] = useState(false);
+  const [purgeEmailInput, setPurgeEmailInput] = useState('');
+  const [deletedRecords, setDeletedRecords] = useState<
+    Array<{ uid: string; email: string; deletedAt: string }>
+  >([]);
+  const [loadingDeleted, setLoadingDeleted] = useState(false);
+  const [purgingKey, setPurgingKey] = useState<string | null>(null);
+  const [purgeNotice, setPurgeNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+
+  const openPurgeModal = async () => {
+    setShowPurgeModal(true);
+    setPurgeNotice(null);
+    setLoadingDeleted(true);
+    try {
+      const snap = await getDocs(collection(db, 'deletedUsers'));
+      const list: Array<{ uid: string; email: string; deletedAt: string }> = [];
+      snap.forEach((d) => {
+        const val = d.data() as { uid?: string; email?: string; deletedAt?: string };
+        list.push({
+          uid: val.uid || d.id,
+          email: val.email || '',
+          deletedAt: val.deletedAt || '',
+        });
+      });
+      list.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
+      setDeletedRecords(list);
+    } catch {
+      setDeletedRecords([]);
+    } finally {
+      setLoadingDeleted(false);
+    }
+  };
+
+  const handlePurgeEmail = async (email: string, uid?: string) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setPurgeNotice({ type: 'error', text: 'Enter an email address to remove from Auth.' });
+      return;
+    }
+    const key = uid || cleanEmail;
+    setPurgingKey(key);
+    setPurgeNotice(null);
+    try {
+      await purgeDeletedUserEmailFromAuth({
+        targetUserId: uid,
+        targetEmail: cleanEmail,
+      });
+      setDeletedRecords((prev) =>
+        prev.filter((r) => r.uid !== uid && r.email.toLowerCase() !== cleanEmail.toLowerCase())
+      );
+      if (purgeEmailInput.trim().toLowerCase() === cleanEmail.toLowerCase()) {
+        setPurgeEmailInput('');
+      }
+      setPurgeNotice({
+        type: 'success',
+        text: `${cleanEmail} removed from Firebase Auth & database. It can register fresh now.`,
+      });
+    } catch (err: unknown) {
+      setPurgeNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not remove email from Firebase Auth.',
+      });
+    } finally {
+      setPurgingKey(null);
+    }
+  };
 
   const adminUsers = users.filter((u) => u.isAdmin === true || u.isadmin === true || u.role === 'admin');
   const suspendedUsers = users.filter((u) => u.accountStatus === 'suspended');
@@ -75,29 +149,40 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
             Investors, Wallets &amp; Access Roles
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Inspect user profiles, adjust wallet funds, disable or delete accounts, and manage administrator privileges.
+            Inspect user profiles, adjust wallet funds, suspend or delete accounts, and manage administrator privileges.
           </p>
         </div>
 
-        <div className="relative w-full md:w-72">
-          <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, email, UID, ref code..."
-            className="w-full bg-[#141416] border border-[#242428] focus:border-white rounded-xl pl-8 pr-8 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-white cursor-pointer"
-              aria-label="Clear search"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full md:w-auto">
+          <button
+            type="button"
+            onClick={openPurgeModal}
+            className="px-3.5 py-2 rounded-xl bg-[#141416] hover:bg-[#1C1C21] border border-[#242428] text-xs font-medium text-[#D4D4D8] hover:text-white transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MailCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
+            <span>Free Deleted Email</span>
+          </button>
+
+          <div className="relative w-full md:w-72">
+            <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, email, UID, ref code..."
+              className="w-full bg-[#141416] border border-[#242428] focus:border-white rounded-xl pl-8 pr-8 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-white cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -127,7 +212,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
           <span className="text-[11px] text-[#4ADE80] mt-0.5 block">isAdmin access active</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Disabled</span>
+          <span className="text-[11px] text-[#8E8E93] block">Suspended</span>
           <span className="text-lg font-bold font-mono tabular-nums text-rose-400 mt-1 block">
             {suspendedUsers.length}
           </span>
@@ -143,7 +228,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
               { id: 'all' as const, label: 'All' },
               { id: 'active' as const, label: 'Active' },
               { id: 'admins' as const, label: 'Admins' },
-              { id: 'suspended' as const, label: 'Disabled' },
+              { id: 'suspended' as const, label: 'Suspended' },
             ].map((item) => (
               <button
                 key={item.id}
@@ -201,7 +286,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                         <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-white">{u.fullName}</span>
                           {u.accountStatus === 'suspended' && (
-                            <span className="text-[10px] text-rose-400 font-semibold">· Disabled</span>
+                            <span className="text-[10px] text-rose-400 font-semibold">· Suspended</span>
                           )}
                         </div>
                         <span className="text-[11px] text-[#8E8E93] block">{u.email}</span>
@@ -237,7 +322,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                               : 'text-[#4ADE80]'
                           }`}
                         >
-                          {u.accountStatus === 'suspended' ? 'Disabled' : 'Active'}
+                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
                         </span>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -301,7 +386,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
                               ) : (
                                 <Ban className="w-3 h-3" />
                               )}
-                              <span>{u.accountStatus === 'suspended' ? 'Enable' : 'Disable'}</span>
+                              <span>{u.accountStatus === 'suspended' ? 'Unsuspend' : 'Suspend'}</span>
                             </button>
                           )}
 
@@ -377,7 +462,7 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
               <div className="flex justify-between">
                 <span className="text-[#8E8E93]">Account Status</span>
                 <span className="capitalize font-medium text-white">
-                  {inspectUser.accountStatus === 'suspended' ? 'disabled' : (inspectUser.accountStatus || 'active')}
+                  {inspectUser.accountStatus === 'suspended' ? 'suspended' : (inspectUser.accountStatus || 'active')}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -443,6 +528,103 @@ export const AdminUsersPage: React.FC<AdminUsersPageProps> = ({
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Free Deleted Email Modal */}
+      {showPurgeModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#141416] border border-[#242428] rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-white">Free Deleted Email for Re-Signup</h3>
+                <p className="text-xs text-[#8E8E93] mt-0.5">
+                  Remove any previously deleted user&apos;s login from Firebase Authentication so the email can register again.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPurgeModal(false)}
+                className="p-1.5 rounded-lg bg-[#1C1C21] text-[#A1A1AA] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {purgeNotice && (
+              <div
+                className={`p-3 rounded-xl border text-xs ${
+                  purgeNotice.type === 'success'
+                    ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                }`}
+              >
+                {purgeNotice.text}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handlePurgeEmail(purgeEmailInput);
+              }}
+              className="flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="email"
+                required
+                value={purgeEmailInput}
+                onChange={(e) => setPurgeEmailInput(e.target.value)}
+                placeholder="Enter deleted user email..."
+                className="flex-1 bg-[#0C0C0E] border border-[#26262C] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={purgingKey !== null}
+                className="px-4 py-2 rounded-xl bg-[#EAEAEA] hover:bg-white disabled:opacity-50 text-[#0A0A0B] text-xs font-bold whitespace-nowrap cursor-pointer"
+              >
+                {purgingKey === purgeEmailInput.trim() ? 'Clearing...' : 'Clear Email'}
+              </button>
+            </form>
+
+            <div className="space-y-2">
+              <span className="text-[11px] font-semibold text-[#8E8E93] block">
+                Previously Deleted Accounts
+              </span>
+              {loadingDeleted ? (
+                <div className="py-6 text-center text-xs text-[#71717A]">Loading records...</div>
+              ) : deletedRecords.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[#71717A] border border-dashed border-[#242428] rounded-xl">
+                  No leftover deleted records found.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#222226] border border-[#222226] rounded-xl bg-[#0E0E10] max-h-60 overflow-y-auto">
+                  {deletedRecords.map((rec) => (
+                    <div
+                      key={rec.uid}
+                      className="p-3 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-white block truncate">
+                          {rec.email || rec.uid}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#71717A] block truncate">
+                          UID: {rec.uid}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={purgingKey === rec.uid || !rec.email}
+                        onClick={() => handlePurgeEmail(rec.email, rec.uid)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        {purgingKey === rec.uid ? 'Removing...' : 'Remove Auth'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

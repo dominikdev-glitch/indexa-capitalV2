@@ -141,7 +141,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
     {
       id: 'users',
       title: 'All Users',
-      description: 'View profiles, edit balances, disable or delete',
+      description: 'View profiles, edit balances, suspend or delete',
       statusText: `${users.length} registered users`,
       statusTone: 'neutral',
       icon: Users,
@@ -489,7 +489,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
               Overall Users ({users.length})
             </h2>
             <p className="text-xs text-[#8E8E93] mt-0.5">
-              All registered accounts on the platform with live balances, disable toggle, and delete control.
+              All registered accounts on the platform with live balances, suspend toggle, and delete control.
             </p>
           </div>
 
@@ -544,7 +544,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
               { id: 'admins' as const, label: `Admins (${adminCount})` },
               {
                 id: 'suspended' as const,
-                label: `Disabled (${disabledCount})`,
+                label: `Suspended (${disabledCount})`,
               },
             ].map((tab) => (
               <button
@@ -629,7 +629,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                                 : 'text-[#4ADE80]'
                             }
                           >
-                            {isDisabled ? 'Disabled' : 'Active'}
+                            {isDisabled ? 'Suspended' : 'Active'}
                           </span>
                         </div>
                       </td>
@@ -674,7 +674,7 @@ export const AdminOverviewPage: React.FC<AdminOverviewPageProps> = ({
                               ) : (
                                 <Ban className="w-3 h-3" />
                               )}
-                              <span>{isDisabled ? 'Enable' : 'Disable'}</span>
+                              <span>{isDisabled ? 'Unsuspend' : 'Suspend'}</span>
                             </button>
                           )}
                           {!isSelf && (

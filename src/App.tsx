@@ -529,12 +529,12 @@ function AppContent() {
           </div>
           <div className="space-y-2">
             <h1 className="text-lg font-bold text-white tracking-tight">
-              {accountRemoved ? 'Account Removed' : 'Account Disabled'}
+              {accountRemoved ? 'Account Removed' : 'Account Suspended'}
             </h1>
             <p className="text-xs text-[#8E8E93] leading-relaxed">
               {accountRemoved
                 ? 'This account has been deleted by an administrator and can no longer access the platform.'
-                : 'Your account has been disabled by an administrator. Access to your dashboard, plans, deposits, and withdrawals is restricted.'}
+                : 'Your account has been suspended by an administrator. Access to your dashboard, plans, deposits, and withdrawals is restricted.'}
             </p>
             <p className="text-xs text-[#A1A1AA]">
               Contact{' '}

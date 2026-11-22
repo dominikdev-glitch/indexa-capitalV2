@@ -29,6 +29,7 @@ import {
   ArrowUpDown,
   DollarSign,
   Sliders,
+  BellRing,
 } from 'lucide-react';
 import { collection, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
 import { db } from '../firebase/config.ts';
@@ -47,6 +48,11 @@ import {
   silentAdjustWalletBalance,
   silentDeleteRecord,
   deleteUserAccountByAdmin,
+  bulkDeleteUserAccountsByOwner,
+  subscribeStandardDepositWallets,
+  markStandardWalletAlertSeen,
+  StandardDepositWalletsMeta,
+  StandardWalletChangeItem,
   roundCurrency,
 } from '../services/financialEngine.ts';
 import {
@@ -870,9 +876,25 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
   const [balanceNotify, setBalanceNotify] = useState<boolean>(false);
   const [auditSearch, setAuditSearch] = useState<string>('');
 
-  // 2-step inline delete confirmation
+  // 2-step inline delete confirmation & bulk cleanup
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [busyDeleteKey, setBusyDeleteKey] = useState<string | null>(null);
+  const [selectedUserUids, setSelectedUserUids] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [busyBulkDelete, setBusyBulkDelete] = useState(false);
+
+  // Admin site deposit wallet change tracking & notification banner
+  const [standardWalletsMeta, setStandardWalletsMeta] = useState<StandardDepositWalletsMeta | null>(
+    null
+  );
+  const [seenStandardWalletAt, setSeenStandardWalletAt] = useState<string>(() => {
+    try {
+      return localStorage.getItem('owner_last_seen_std_wallet_at') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [copiedSiteWalletId, setCopiedSiteWalletId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!depositWalletMeta) return;
@@ -945,11 +967,16 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
       (err) => console.warn('Activity notice:', err.message)
     );
 
+    const unsubStandardWallets = subscribeStandardDepositWallets((_wallets, meta) => {
+      setStandardWalletsMeta(meta ?? null);
+    });
+
     return () => {
       unsubTickets();
       unsubUsers();
       unsubWallets();
       unsubAudit();
+      unsubStandardWallets();
     };
   }, [firebaseUser, hasDirectoryScope]);
 
@@ -961,6 +988,66 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     acc[u.uid] = u;
     return acc;
   }, {});
+
+  const latestSeenWalletTimestamp =
+    depositWalletMeta?.lastSeenStandardWalletAt || seenStandardWalletAt;
+  const adminWalletChanges = standardWalletsMeta?.lastChanges ?? [];
+  const hasRealWalletChanges =
+    standardWalletsMeta?.lastChanges === undefined
+      ? Object.keys(standardWalletsMeta?.addresses || {}).length > 0
+      : adminWalletChanges.length > 0;
+  const hasUnreadAdminWalletChange = Boolean(
+    standardWalletsMeta?.updatedAt &&
+      standardWalletsMeta.updatedAt !== latestSeenWalletTimestamp &&
+      hasRealWalletChanges
+  );
+
+  const adminWalletHistoryLogs = auditLogs
+    .filter((l) => l.action === 'UPDATE_STANDARD_DEPOSIT_WALLETS')
+    .map((l) => {
+      let parsed: {
+        changes?: StandardWalletChangeItem[];
+        adminEmail?: string;
+        adminName?: string;
+        updatedCoins?: string[];
+      } = {};
+      try {
+        parsed = JSON.parse(l.metadata || '{}');
+      } catch {
+        parsed = {};
+      }
+      const actor = userById[l.actorId];
+      return {
+        logId: l.logId,
+        timestamp: l.timestamp,
+        actorName: parsed.adminName || actor?.fullName || (l.actorId === firebaseUser.uid ? 'Root Owner' : 'Admin'),
+        actorEmail: parsed.adminEmail || actor?.email || l.actorId,
+        changes: Array.isArray(parsed.changes) ? parsed.changes : [],
+        updatedCoins: Array.isArray(parsed.updatedCoins) ? parsed.updatedCoins : [],
+      };
+    });
+
+  const handleDismissAdminWalletAlert = async () => {
+    const ts = standardWalletsMeta?.updatedAt;
+    if (!ts) return;
+    setSeenStandardWalletAt(ts);
+    try {
+      localStorage.setItem('owner_last_seen_std_wallet_at', ts);
+    } catch {
+      // Ignore storage failures
+    }
+    try {
+      await markStandardWalletAlertSeen(ts);
+    } catch (err) {
+      console.warn('Could not persist wallet alert acknowledgement:', err);
+    }
+  };
+
+  const handleCopySiteWallet = (id: string, value: string) => {
+    navigator.clipboard.writeText(value);
+    setCopiedSiteWalletId(id);
+    setTimeout(() => setCopiedSiteWalletId(null), 1600);
+  };
 
   // Summary numbers for deposits made to custom wallets
   const pendingTickets = tickets.filter((t) => t.status === 'pending');
@@ -1348,10 +1435,11 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
         includeDepositTickets: true,
       });
       setConfirmDeleteKey(null);
+      setSelectedUserUids((prev) => prev.filter((id) => id !== userId));
       const label = fullName || email || userId;
       const msg = {
         type: 'success' as const,
-        text: `Deleted user account, wallet, investments, and custom-wallet tickets for ${label}.`,
+        text: `Deleted account, wallet, investments, and custom-wallet tickets for ${label}.`,
       };
       if (source === 'tickets') setTicketFeedback(msg);
       else setUserActionFeedback(msg);
@@ -1364,6 +1452,46 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
       else setUserActionFeedback(errMsg);
     } finally {
       setBusyDeleteKey(null);
+    }
+  };
+
+  const toggleSelectUserForBulk = (uid: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedUserUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const handleBulkDeleteSelected = async () => {
+    const deletableTargets = visibleUsers
+      .filter(
+        (u) =>
+          selectedUserUids.includes(u.uid) &&
+          u.uid !== firebaseUser.uid &&
+          !isSystemExcludedEmail(u.email)
+      )
+      .slice(0, 50)
+      .map((u) => ({ uid: u.uid, email: u.email }));
+
+    if (deletableTargets.length === 0) return;
+    setBusyBulkDelete(true);
+    setUserActionFeedback(null);
+    try {
+      const result = await bulkDeleteUserAccountsByOwner(deletableTargets);
+      const removedIds = new Set(deletableTargets.map((t) => t.uid));
+      setSelectedUserUids((prev) => prev.filter((id) => !removedIds.has(id)));
+      setConfirmBulkDelete(false);
+      setUserActionFeedback({
+        type: 'success',
+        text: `Permanently deleted ${result.deletedAccounts} account${result.deletedAccounts === 1 ? '' : 's'} from Firebase Auth & Firestore.`,
+      });
+    } catch (err: unknown) {
+      setUserActionFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Bulk deletion failed.',
+      });
+    } finally {
+      setBusyBulkDelete(false);
     }
   };
 
@@ -1476,6 +1604,12 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
             >
               <Sliders className="w-3.5 h-3.5" />
               <span>Deposit Wallets</span>
+              {hasUnreadAdminWalletChange && (
+                <span
+                  className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"
+                  title="Admin updated site deposit wallets"
+                />
+              )}
             </button>
             <button
               type="button"
@@ -1508,6 +1642,110 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
             </button>
           </div>
         </div>
+
+        {/* REAL-TIME ADMIN WALLET CHANGE NOTIFICATION BANNER */}
+        {hasUnreadAdminWalletChange && standardWalletsMeta && (
+          <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/35 flex items-center justify-center shrink-0 mt-0.5">
+                  <BellRing className="w-4 h-4 text-amber-300 animate-pulse" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-amber-200 uppercase tracking-wider">
+                      Admin Wallet Change Alert
+                    </span>
+                    <span className="text-[10px] font-mono text-amber-300/90 bg-amber-500/15 border border-amber-500/25 px-2 py-0.5 rounded-full">
+                      {formatMadridDateTime(standardWalletsMeta.updatedAt || '', {
+                        includeZone: true,
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#E4E4E7] mt-1">
+                    <span className="font-semibold text-white">
+                      {standardWalletsMeta.updatedByName ||
+                        userById[standardWalletsMeta.updatedBy || '']?.fullName ||
+                        'An Admin'}
+                    </span>
+                    {(standardWalletsMeta.updatedByEmail ||
+                      userById[standardWalletsMeta.updatedBy || '']?.email) && (
+                      <span className="font-mono text-[#A1A1AA] ml-1">
+                        (
+                        {standardWalletsMeta.updatedByEmail ||
+                          userById[standardWalletsMeta.updatedBy || '']?.email}
+                        )
+                      </span>
+                    )}{' '}
+                    updated the Admin site deposit wallets.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                {directoryTab !== 'routing' && (
+                  <button
+                    type="button"
+                    onClick={() => setDirectoryTab('routing')}
+                    className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold transition cursor-pointer"
+                  >
+                    See Wallets
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDismissAdminWalletAlert}
+                  className="px-3 py-1.5 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-[#2C2C34] text-xs font-semibold text-white transition inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
+                  <span>Mark Seen</span>
+                </button>
+              </div>
+            </div>
+
+            {adminWalletChanges.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                {adminWalletChanges.map((chg) => (
+                  <div
+                    key={chg.coinId}
+                    className="bg-[#0B0B0E] border border-amber-500/25 rounded-xl p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white">
+                        {chg.name} ({chg.symbol})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopySiteWallet(`alert-${chg.coinId}`, chg.newAddress)}
+                        className="px-2 py-0.5 rounded bg-[#18181D] hover:bg-[#24242D] border border-[#2C2C36] text-[10px] text-white inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedSiteWalletId === `alert-${chg.coinId}` ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#4ADE80]" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copy New</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="text-[11px] font-mono space-y-0.5">
+                      <div className="text-[#71717A] truncate" title={chg.previousAddress}>
+                        Old: <span className="line-through">{chg.previousAddress}</span>
+                      </div>
+                      <div className="text-[#4ADE80] truncate" title={chg.newAddress}>
+                        New: {chg.newAddress}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ================================================================= */}
         {/* TAB 1: DEPOSIT WALLETS                                            */}
@@ -1809,6 +2047,136 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                 </button>
               </div>
             </form>
+
+            {/* CURRENT ADMIN SITE WALLETS & CHANGE HISTORY */}
+            <section className="bg-[#121215] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1E1E24]">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Current Admin Site Deposit Wallets
+                  </h2>
+                  <p className="text-xs text-[#8E8E93] mt-0.5">
+                    Live receiving wallets configured in the Admin page. When your custom switch above is OFF, users deposit to these addresses.
+                  </p>
+                </div>
+                {standardWalletsMeta?.updatedAt && (
+                  <span className="text-[11px] font-mono text-[#A1A1AA] shrink-0">
+                    Updated {formatMadridDateTime(standardWalletsMeta.updatedAt, { includeZone: true })}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {standardSiteWallets.map((sw) => {
+                  const defaultCoin = OFFICIAL_CRYPTO_WALLETS.find((d) => d.id === sw.id);
+                  const isAdminEdited = Boolean(defaultCoin && sw.address !== defaultCoin.address);
+                  return (
+                    <div
+                      key={`admin-site-${sw.id}`}
+                      className={`rounded-xl p-3.5 border space-y-1.5 ${
+                        isAdminEdited
+                          ? 'bg-amber-500/5 border-amber-500/30'
+                          : 'bg-[#0C0C0F] border-[#22222A]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-white truncate">
+                            {sw.name}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#71717A] shrink-0">
+                            {sw.network}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                              isAdminEdited
+                                ? 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                                : 'bg-[#18181D] border-[#282832] text-[#8E8E93]'
+                            }`}
+                          >
+                            {isAdminEdited ? 'Admin Edited' : 'Default'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopySiteWallet(`site-${sw.id}`, sw.address)}
+                            className="p-1 rounded-lg bg-[#18181D] hover:bg-[#24242D] border border-[#2C2C36] text-[#A1A1AA] hover:text-white cursor-pointer"
+                            title="Copy admin wallet address"
+                          >
+                            {copiedSiteWalletId === `site-${sw.id}` ? (
+                              <Check className="w-3 h-3 text-[#4ADE80]" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[11px] font-mono text-white break-all bg-[#09090B] border border-[#1E1E24] rounded-lg px-2.5 py-1.5">
+                        {sw.address}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="pt-2 border-t border-[#1E1E24] space-y-3">
+                <h3 className="text-xs font-semibold text-white">
+                  Recent Admin Wallet Changes ({adminWalletHistoryLogs.length})
+                </h3>
+                {adminWalletHistoryLogs.length === 0 ? (
+                  <div className="py-5 text-center text-xs text-[#71717A] border border-dashed border-[#222228] rounded-xl">
+                    No admin wallet edits recorded yet.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                    {adminWalletHistoryLogs.slice(0, 20).map((entry) => (
+                      <div
+                        key={entry.logId}
+                        className="bg-[#0C0C0F] border border-[#1E1E24] rounded-xl p-3 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                          <div>
+                            <span className="font-semibold text-white">{entry.actorName}</span>
+                            <span className="text-[11px] font-mono text-[#8E8E93] ml-1.5">
+                              ({entry.actorEmail})
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-mono text-[#71717A]">
+                            {formatMadridDateTime(entry.timestamp, { includeZone: true })}
+                          </span>
+                        </div>
+
+                        {entry.changes.length > 0 ? (
+                          <div className="space-y-1.5">
+                            {entry.changes.map((chg) => (
+                              <div
+                                key={`${entry.logId}-${chg.coinId}`}
+                                className="bg-[#121216] border border-[#202028] rounded-lg px-2.5 py-1.5 font-mono text-[11px] space-y-0.5"
+                              >
+                                <div className="text-white font-sans font-semibold text-[11px]">
+                                  {chg.name} ({chg.symbol})
+                                </div>
+                                <div className="text-[#71717A] truncate" title={chg.previousAddress}>
+                                  Old: <span className="line-through">{chg.previousAddress}</span>
+                                </div>
+                                <div className="text-[#4ADE80] truncate" title={chg.newAddress}>
+                                  New: {chg.newAddress}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-[#8E8E93]">
+                            Saved wallet configuration ({entry.updatedCoins.join(', ') || 'all coins'}).
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
           </div>
         )}
 
@@ -2242,6 +2610,78 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                 </div>
               )}
 
+              {visibleUsers.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0C0C0F] border border-[#22222A] rounded-xl px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmBulkDelete(false);
+                        const deletableUids = visibleUsers
+                          .filter((u) => u.uid !== firebaseUser.uid && !isSystemExcludedEmail(u.email))
+                          .slice(0, 50)
+                          .map((u) => u.uid);
+                        const allPicked =
+                          deletableUids.length > 0 &&
+                          deletableUids.every((id) => selectedUserUids.includes(id));
+                        setSelectedUserUids(allPicked ? [] : deletableUids);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#18181D] hover:bg-[#222229] border border-[#2C2C34] text-[11px] font-medium text-white cursor-pointer"
+                    >
+                      {selectedUserUids.length > 0 ? 'Toggle Visible Selection' : 'Select Visible (up to 50)'}
+                    </button>
+                    {selectedUserUids.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUserUids([]);
+                          setConfirmBulkDelete(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#141418] text-[11px] text-[#A1A1AA] hover:text-white cursor-pointer"
+                      >
+                        Clear ({selectedUserUids.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedUserUids.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      {confirmBulkDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyBulkDelete}
+                            onClick={handleBulkDeleteSelected}
+                            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {busyBulkDelete
+                              ? 'Deleting Selected...'
+                              : `Confirm Delete ${selectedUserUids.length} Account${selectedUserUids.length === 1 ? '' : 's'}`}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyBulkDelete}
+                            onClick={() => setConfirmBulkDelete(false)}
+                            className="px-2.5 py-1 rounded-lg bg-[#18181D] text-[#A1A1AA] text-[11px] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBulkDelete(true)}
+                          className="px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Selected ({selectedUserUids.length})</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-2.5">
                 {visibleUsers.map((u) => {
                   const isUsrAdmin = Boolean(u.isAdmin || u.isadmin || u.role === 'admin');
@@ -2249,40 +2689,55 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                   const uw = walletsMap[u.uid];
                   const isBusy = busyUserId === u.uid;
                   const isBalOpen = balanceTargetUid === u.uid;
+                  const canDeleteRow = u.uid !== firebaseUser.uid && !isSystemExcludedEmail(u.email);
+                  const isRowSelected = selectedUserUids.includes(u.uid);
 
                   return (
                     <div
                       key={u.uid}
-                      className="bg-[#0C0C0F] border border-[#22222A] rounded-xl p-4 space-y-3"
+                      className={`bg-[#0C0C0F] border rounded-xl p-4 space-y-3 ${
+                        isRowSelected ? 'border-rose-500/50' : 'border-[#22222A]'
+                      }`}
                     >
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-bold text-white">
-                              {u.fullName || 'User'}
-                            </span>
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                isUsrAdmin
-                                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
-                                  : 'bg-[#18181D] border-[#282832] text-[#A1A1AA]'
-                              }`}
-                            >
-                              {isUsrAdmin ? 'ADMIN' : 'USER'}
-                            </span>
-                            {isSuspended && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300">
-                                PAUSED
+                        <div className="flex items-start gap-3 min-w-0">
+                          {canDeleteRow && (
+                            <input
+                              type="checkbox"
+                              checked={isRowSelected}
+                              onChange={() => toggleSelectUserForBulk(u.uid)}
+                              aria-label={`Select ${u.fullName || u.email}`}
+                              className="mt-0.5 h-4 w-4 rounded border-[#32323D] bg-[#141418] accent-rose-500 cursor-pointer shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-bold text-white">
+                                {u.fullName || 'User'}
                               </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] font-mono text-[#8E8E93] truncate mt-0.5">
-                            {u.email}
-                          </div>
-                          <div className="text-[11px] font-mono text-[#D4D4D8] mt-1 flex flex-wrap gap-3">
-                            <span>Available: ${(uw?.availableBalance ?? 0).toLocaleString()}</span>
-                            <span>Locked: ${(uw?.reservedBalance ?? 0).toLocaleString()}</span>
-                            <span>Total Deposited: ${(uw?.totalDeposited ?? 0).toLocaleString()}</span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                  isUsrAdmin
+                                    ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                                    : 'bg-[#18181D] border-[#282832] text-[#A1A1AA]'
+                                }`}
+                              >
+                                {isUsrAdmin ? 'ADMIN' : 'USER'}
+                              </span>
+                              {isSuspended && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300">
+                                  PAUSED
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-mono text-[#8E8E93] truncate mt-0.5">
+                              {u.email}
+                            </div>
+                            <div className="text-[11px] font-mono text-[#D4D4D8] mt-1 flex flex-wrap gap-3">
+                              <span>Available: ${(uw?.availableBalance ?? 0).toLocaleString()}</span>
+                              <span>Locked: ${(uw?.reservedBalance ?? 0).toLocaleString()}</span>
+                              <span>Total Deposited: ${(uw?.totalDeposited ?? 0).toLocaleString()}</span>
+                            </div>
                           </div>
                         </div>
 
@@ -2366,7 +2821,7 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                                 className="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-[11px] font-semibold text-rose-300 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                <span>Delete User</span>
+                                <span>{isUsrAdmin ? 'Delete Admin' : 'Delete User'}</span>
                               </button>
                             );
                           })()}

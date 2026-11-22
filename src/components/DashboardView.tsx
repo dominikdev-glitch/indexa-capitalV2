@@ -364,7 +364,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 userProfile?.accountStatus === 'suspended' ? 'text-rose-400' : 'text-[#4ADE80]'
               }`}
             >
-              {userProfile?.accountStatus === 'suspended' ? 'Disabled' : 'Active'}
+              {userProfile?.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
             </span>
           </div>
         </div>

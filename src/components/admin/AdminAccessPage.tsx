@@ -76,10 +76,10 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
             <span className="text-[#D4D4D8]">Admins &amp; Access</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight mt-0.5">
-            Admin Roles &amp; Disabled Accounts
+            Admin Roles &amp; Suspended Accounts
           </h1>
           <p className="text-xs text-[#8E8E93] mt-0.5">
-            Grant or remove administrator privileges, disable accounts, or permanently delete users.
+            Grant or remove administrator privileges, suspend accounts, or permanently delete users.
           </p>
         </div>
 
@@ -129,7 +129,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
           <span className="text-[11px] text-[#71717A] mt-0.5 block">Console operators</span>
         </div>
         <div className="bg-[#141416] border border-[#242428] rounded-2xl p-4">
-          <span className="text-[11px] text-[#8E8E93] block">Disabled Users</span>
+          <span className="text-[11px] text-[#8E8E93] block">Suspended Users</span>
           <span className="text-lg font-bold font-mono tabular-nums text-rose-400 mt-1 block">
             {suspendedUsers.length}
           </span>
@@ -144,7 +144,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
             {[
               { id: 'admins' as const, label: `Admins (${adminUsers.length})` },
               { id: 'all' as const, label: `All Users (${users.length})` },
-              { id: 'suspended' as const, label: `Disabled (${suspendedUsers.length})` },
+              { id: 'suspended' as const, label: `Suspended (${suspendedUsers.length})` },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -169,7 +169,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
           <div className="py-12 text-center text-xs text-[#71717A] border border-dashed border-[#242428] rounded-xl space-y-2">
             {subTab === 'admins' && <p>No admin accounts match your search.</p>}
             {subTab === 'all' && <p>No user accounts match your search.</p>}
-            {subTab === 'suspended' && <p>No disabled accounts at the moment.</p>}
+            {subTab === 'suspended' && <p>No suspended accounts at the moment.</p>}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -212,7 +212,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                               : 'text-[#4ADE80] font-medium'
                           }
                         >
-                          {u.accountStatus === 'suspended' ? 'Disabled' : 'Active'}
+                          {u.accountStatus === 'suspended' ? 'Suspended' : 'Active'}
                         </span>
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -248,7 +248,7 @@ export const AdminAccessPage: React.FC<AdminAccessPageProps> = ({
                               ) : (
                                 <Ban className="w-3 h-3" />
                               )}
-                              <span>{u.accountStatus === 'suspended' ? 'Enable' : 'Disable'}</span>
+                              <span>{u.accountStatus === 'suspended' ? 'Unsuspend' : 'Suspend'}</span>
                             </button>
                           )}
 

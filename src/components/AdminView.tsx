@@ -579,7 +579,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
 
   const handleToggleAccountStatus = async (u: UserProfile) => {
     if (u.uid === firebaseUser?.uid) {
-      notify(null, 'Cannot disable the currently active admin session.');
+      notify(null, 'Cannot suspend the currently active admin session.');
       return;
     }
     const nextStatus = u.accountStatus === 'suspended' ? 'active' : 'suspended';
@@ -595,13 +595,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       await setDoc(doc(db, 'auditLogs', logId), {
         logId,
         actorId,
-        action: nextStatus === 'suspended' ? 'ADMIN_DISABLE_USER' : 'ADMIN_ENABLE_USER',
+        action: nextStatus === 'suspended' ? 'ADMIN_SUSPEND_USER' : 'ADMIN_UNSUSPEND_USER',
         targetId: u.uid,
         timestamp: nowIso,
         metadata: JSON.stringify({ email: u.email, nextStatus }),
       } as AuditLog).catch(() => {});
       notify(
-        `${u.fullName} account ${nextStatus === 'suspended' ? 'disabled' : 'enabled'}.`,
+        `${u.fullName} account ${nextStatus === 'suspended' ? 'suspended' : 'unsuspended'}.`,
         null
       );
     } catch (err: unknown) {
@@ -1398,7 +1398,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
               Are you sure you want to permanently remove{' '}
               <strong className="text-white">{deleteUserModal.fullName}</strong> (
               <span className="font-mono text-[#D4D4D8]">{deleteUserModal.email}</span>)? This deletes
-              their profile, wallet, investments, deposit/withdrawal requests, and blocks future sign-ins.
+              their authentication login as well as their profile, wallet, investments, and deposit/withdrawal records so the email can re-register fresh.
             </p>
             <div className="flex justify-end gap-2">
               <button

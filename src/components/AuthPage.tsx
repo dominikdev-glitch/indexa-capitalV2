@@ -11,6 +11,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
+import { HumanCheckField, HumanCheckValue } from './HumanCheckField.tsx';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
   extractReferralCodeFromUrl,
@@ -56,6 +57,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [humanCheck, setHumanCheck] = useState<HumanCheckValue>({
+    challengeToken: '',
+    answer: '',
+    honeypot: '',
+    ready: false,
+  });
+  const [challengeRefresh, setChallengeRefresh] = useState(0);
 
   useEffect(() => {
     const urlCode = extractReferralCodeFromUrl();
@@ -145,6 +153,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         setErrorMessage('Passwords do not match.');
         return;
       }
+      if (!humanCheck.ready) {
+        setErrorMessage('Please complete the human verification security check.');
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -157,6 +169,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           email,
           password,
           referralCode: normalizeReferralCode(referralCode) || undefined,
+          challengeToken: humanCheck.challengeToken,
+          challengeAnswer: humanCheck.answer,
+          honeypot: humanCheck.honeypot,
         });
       }
       triggerHurrayEffect({
@@ -171,6 +186,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       onSuccess();
     } catch (err) {
       setErrorMessage(formatFirebaseAuthError(err));
+      if (mode === 'register') {
+        setChallengeRefresh((n) => n + 1);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -525,6 +543,11 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         className="w-full min-h-[44px] bg-[#121216] border border-[#26262C] focus:border-white rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase text-white placeholder-[#52525B] focus:outline-none transition"
                       />
                     </div>
+
+                    <HumanCheckField
+                      refreshSignal={challengeRefresh}
+                      onChange={setHumanCheck}
+                    />
                   </>
                 )}
 
