@@ -96,7 +96,23 @@ export async function syncServerClockOffset(force = false): Promise<number> {
   pendingSyncPromise = (async () => {
     try {
       const reqStart = Date.now();
-      const res = await fetch(`${window.location.origin}/?_clk=${reqStart}`, {
+      const apiRes = await fetch(`${window.location.origin}/api/server-time?_clk=${reqStart}`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (apiRes.ok) {
+        const data = (await apiRes.json()) as { nowMs?: number };
+        if (typeof data.nowMs === 'number' && Number.isFinite(data.nowMs)) {
+          const reqEnd = Date.now();
+          const midpoint = reqStart + Math.floor((reqEnd - reqStart) / 2);
+          serverClockOffsetMs = data.nowMs - midpoint;
+          lastServerSyncMs = reqEnd;
+          return serverClockOffsetMs;
+        }
+      }
+
+      const fallbackStart = Date.now();
+      const res = await fetch(`${window.location.origin}/?_clk=${fallbackStart}`, {
         method: 'HEAD',
         cache: 'no-store',
       });
@@ -105,13 +121,13 @@ export async function syncServerClockOffset(force = false): Promise<number> {
         const parsedServerMs = Date.parse(dateHeader);
         if (!Number.isNaN(parsedServerMs)) {
           const reqEnd = Date.now();
-          const midpoint = reqStart + Math.floor((reqEnd - reqStart) / 2);
+          const midpoint = fallbackStart + Math.floor((reqEnd - fallbackStart) / 2);
           serverClockOffsetMs = parsedServerMs - midpoint;
           lastServerSyncMs = reqEnd;
         }
       }
     } catch {
-      // Offline or local dev without Date header — retain last known offset
+      // Offline or local dev without server time — retain last known offset
     } finally {
       pendingSyncPromise = null;
     }

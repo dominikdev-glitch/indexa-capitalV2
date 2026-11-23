@@ -3,7 +3,6 @@ import { Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar } from './AvatarIcons.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
-import { useMadridServerClock } from '../utils/serverTime.ts';
 
 interface NavbarProps {
   onOpenDeposit: () => void;
@@ -20,7 +19,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleNotifications,
 }) => {
   const { unreadCount, userProfile } = useAuth();
-  const madridClock = useMadridServerClock();
 
   return (
     <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
@@ -35,14 +33,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             alt="Indexa Capital"
             className="h-8 sm:h-9 w-auto max-h-9 max-w-[150px] sm:max-w-[200px] object-contain rounded-lg shadow-sm"
           />
-        </div>
-
-        {/* Center: Live Madrid Server Time */}
-        <div className="hidden md:flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[#8E8E93] bg-[#121215] border border-[#222228] px-3 py-1 rounded-lg">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]" />
-          <span>Madrid Server</span>
-          <span className="text-white font-semibold">{madridClock.time}</span>
-          <span>{madridClock.zoneAbbr}</span>
         </div>
 
         {/* Right: PWA Install, Notifications Bell & Profile Avatar */}

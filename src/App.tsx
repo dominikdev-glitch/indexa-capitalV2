@@ -25,6 +25,7 @@ import { NotificationsDrawer } from './components/NotificationsDrawer.tsx';
 import { CelebrationToast } from './components/CelebrationToast.tsx';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { PinLockOverlay } from './components/PinLockOverlay.tsx';
+import { DeviceVerificationOverlay } from './components/DeviceVerificationOverlay.tsx';
 import { Investment } from './types/index.ts';
 import {
   extractReferralCodeFromUrl,
@@ -134,7 +135,17 @@ function FloatingTelegramSupport({ hasBottomNav = false }: { hasBottomNav?: bool
 }
 
 function AppContent() {
-  const { loading, firebaseUser, userProfile, hasDirectoryScope, isAccountDeleted, logout } = useAuth();
+  const {
+    loading,
+    firebaseUser,
+    userProfile,
+    hasDirectoryScope,
+    isAccountDeleted,
+    deviceVerification,
+    verifyDeviceOtp,
+    resendDeviceOtp,
+    logout,
+  } = useAuth();
   const [initialUrlRef, setInitialUrlRef] = useState<string>(() => {
     const urlCode = extractReferralCodeFromUrl();
     if (urlCode) {
@@ -244,11 +255,16 @@ function AppContent() {
   );
 
   useEffect(() => {
-    if (activeTab === 'xyz' || activeTab === 'admin' || isAccountBlocked) {
+    if (
+      activeTab === 'xyz' ||
+      activeTab === 'admin' ||
+      isAccountBlocked ||
+      deviceVerification.required
+    ) {
       window.Tawk_API?.hideWidget?.();
       setTawkOpen(false);
     }
-  }, [activeTab, isAccountBlocked]);
+  }, [activeTab, isAccountBlocked, deviceVerification.required]);
 
   const handleOpenOnlineSupport = () => {
     const api = window.Tawk_API;
@@ -557,6 +573,35 @@ function AppContent() {
           </button>
         </div>
         <OfflineIndicator />
+      </div>
+    );
+  }
+
+  if (deviceVerification.required) {
+    return (
+      <>
+        <DeviceVerificationOverlay
+          maskedEmail={deviceVerification.maskedEmail}
+          userEmail={userProfile?.email || firebaseUser.email || undefined}
+          detectedIp={deviceVerification.detectedIp}
+          initialCooldownSeconds={deviceVerification.cooldownSeconds ?? 45}
+          onVerify={verifyDeviceOtp}
+          onResend={resendDeviceOtp}
+          onSignOut={logout}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  if (deviceVerification.checking) {
+    return (
+      <div className="h-[100dvh] w-full bg-[#0A0A0B] flex items-center justify-center font-sans text-xs text-[#8E8E93] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
+        <div className="text-center space-y-3">
+          <div className="w-9 h-9 border-2 border-[#2E2E34] border-t-[#4ADE80] rounded-full animate-spin mx-auto" />
+          <p className="text-white text-base font-bold tracking-tight">Indexa Capital</p>
+          <p className="text-[#8E8E93] text-[10px]">Verifying trusted device &amp; network...</p>
+        </div>
       </div>
     );
   }

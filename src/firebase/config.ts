@@ -10,24 +10,27 @@ import {
 } from 'firebase/auth';
 import {
   Firestore,
+  DocumentReference,
+  DocumentSnapshot,
   getFirestore,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
+  getDoc,
+  getDocFromCache,
   getDocFromServer,
+  enableNetwork,
 } from 'firebase/firestore';
 import { getAnalytics, isSupported } from 'firebase/analytics';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-/* Connect to Firestore with persistent IndexedDB device cache so state survives offline/restarts */
+/* Connect to Firestore with persistent IndexedDB cache and forced HTTP long-polling so proxied/iframe networks never stall on WebChannel */
+const databaseId = firebaseConfig.firestoreDatabaseId || '(default)';
 let dbInstance: Firestore;
-const customDbId =
-  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
-    ? firebaseConfig.firestoreDatabaseId
-    : undefined;
 
 try {
   dbInstance = initializeFirestore(
@@ -36,11 +39,23 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
+      experimentalForceLongPolling: true,
     },
-    customDbId
+    databaseId
   );
 } catch {
-  dbInstance = customDbId ? getFirestore(app, customDbId) : getFirestore(app);
+  try {
+    dbInstance = initializeFirestore(
+      app,
+      {
+        localCache: memoryLocalCache(),
+        experimentalForceLongPolling: true,
+      },
+      databaseId
+    );
+  } catch {
+    dbInstance = getFirestore(app, databaseId);
+  }
 }
 
 export const db = dbInstance;
@@ -61,8 +76,67 @@ try {
 export const auth = authInstance;
 export const googleProvider = new GoogleAuthProvider();
 
-// Request persistent browser/PWA storage permission silently so OS never evicts IndexedDB session tokens
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code || '') : '';
+  const message =
+    error instanceof Error
+      ? error.message
+      : 'message' in error
+        ? String((error as { message?: unknown }).message || '')
+        : '';
+  return (
+    code === 'unavailable' ||
+    code === 'firestore/unavailable' ||
+    /client is offline|could not reach cloud firestore backend|failed to get document because the client is offline/i.test(
+      message
+    )
+  );
+}
+
+export async function getDocResilient<T>(
+  ref: DocumentReference<T>,
+  options: { retryOnOffline?: boolean } = {}
+): Promise<{ snapshot: DocumentSnapshot<T> | null; offline: boolean; fromCache: boolean }> {
+  const { retryOnOffline = true } = options;
+  try {
+    const snapshot = await getDoc(ref);
+    return { snapshot, offline: false, fromCache: snapshot.metadata.fromCache };
+  } catch (error) {
+    if (!isFirestoreOfflineError(error)) {
+      throw error;
+    }
+
+    try {
+      const cached = await getDocFromCache(ref);
+      return { snapshot: cached, offline: true, fromCache: true };
+    } catch {
+      // Not present in local IndexedDB cache yet
+    }
+
+    if (retryOnOffline && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      await enableNetwork(db).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      try {
+        const retried = await getDoc(ref);
+        return { snapshot: retried, offline: false, fromCache: retried.metadata.fromCache };
+      } catch (retryError) {
+        if (!isFirestoreOfflineError(retryError)) {
+          throw retryError;
+        }
+      }
+    }
+
+    return { snapshot: null, offline: true, fromCache: false };
+  }
+}
+
+// Request persistent browser/PWA storage permission silently and re-enable Firestore network when connectivity returns
 if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    enableNetwork(db).catch(() => {});
+  });
+
   if (navigator.storage && typeof navigator.storage.persist === 'function') {
     navigator.storage.persisted().then((alreadyPersisted) => {
       if (!alreadyPersisted) {
@@ -83,8 +157,8 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firestore offline connection detected:', error.message);
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firestore offline connection detected:', error instanceof Error ? error.message : String(error));
     }
     return false;
   }

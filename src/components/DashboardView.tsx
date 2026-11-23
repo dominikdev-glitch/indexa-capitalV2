@@ -21,7 +21,7 @@ import {
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { UserAvatar } from './AvatarIcons.tsx';
-import { formatMadridDate, getServerNowMs, useMadridServerClock } from '../utils/serverTime.ts';
+import { formatMadridDate, getServerNowMs } from '../utils/serverTime.ts';
 
 interface DashboardViewProps {
   onOpenDeposit: () => void;
@@ -141,7 +141,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSelectInvestment,
 }) => {
   const { userProfile, wallet } = useAuth();
-  const madridClock = useMadridServerClock();
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [planFilter, setPlanFilter] = useState<'all' | 'active' | 'matured'>('all');
   const [showBalance, setShowBalance] = useState(true);
@@ -276,7 +275,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="bg-[#141416] border border-[#242428] rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            {/* Top Greeting with User Avatar & Madrid Server Time */}
+            {/* Top Greeting with User Avatar */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-2.5">
                 <UserAvatar avatarId={userProfile?.avatar} size="sm" />
@@ -287,10 +286,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </span>
                 </div>
               </div>
-              <span className="text-[11px] font-mono tabular-nums text-[#8E8E93] inline-flex items-center gap-1.5">
-                <Clock className="w-3 h-3 text-[#4ADE80]" />
-                <span>Madrid {madridClock.shortTime} {madridClock.zoneAbbr}</span>
-              </span>
             </div>
 
             <div className="flex items-center gap-2 mb-1">

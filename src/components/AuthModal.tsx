@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Lock,
   ArrowRight,
   ShieldCheck,
   AlertTriangle,
+  Mail,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
+import { requestSignupEmailOtp } from '../services/emailNotifications.ts';
 import { HumanCheckField, HumanCheckValue } from './HumanCheckField.tsx';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
@@ -44,23 +47,104 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     ready: false,
   });
   const [challengeRefresh, setChallengeRefresh] = useState(0);
+  const [otpStep, setOtpStep] = useState<{
+    active: boolean;
+    otpToken: string;
+    maskedEmail: string;
+    cooldown: number;
+  }>({ active: false, otpToken: '', maskedEmail: '', cooldown: 0 });
+  const [otpCode, setOtpCode] = useState('');
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [resendingOtp, setResendingOtp] = useState(false);
+
+  useEffect(() => {
+    if (otpStep.cooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpStep((prev) =>
+        prev.cooldown > 0 ? { ...prev, cooldown: prev.cooldown - 1 } : prev
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpStep.cooldown]);
 
   if (!isOpen) return null;
+
+  const handleResendOtp = async () => {
+    if (resendingOtp || otpStep.cooldown > 0) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setResendingOtp(true);
+    try {
+      const res = await requestSignupEmailOtp({
+        fullName: fullName.trim() || email.split('@')[0],
+        email,
+        password,
+        previousOtpToken: otpStep.otpToken,
+      });
+      if (res.requiresEmailOtp && res.otpToken) {
+        setOtpStep({
+          active: true,
+          otpToken: res.otpToken,
+          maskedEmail: res.maskedEmail || email.trim(),
+          cooldown: res.cooldownSeconds ?? 45,
+        });
+        setStatusMessage(`New code sent to ${res.maskedEmail || email.trim()}.`);
+      }
+    } catch (err) {
+      setErrorMessage(formatFirebaseAuthError(err));
+    } finally {
+      setResendingOtp(false);
+    }
+  };
 
   const handleSubmitEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    if (mode === 'register' && !humanCheck.ready) {
+    setStatusMessage(null);
+
+    if (mode === 'register' && !otpStep.active && !humanCheck.ready) {
       setErrorMessage('Please complete the human verification security check.');
       return;
     }
+    if (mode === 'register' && otpStep.active) {
+      const cleaned = otpCode.replace(/\D/g, '').slice(0, 6);
+      if (cleaned.length !== 6) {
+        setErrorMessage('Please enter the 6-digit verification code sent to your email.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
+      const resolvedName = fullName.trim() || email.split('@')[0];
       if (mode === 'login') {
         await signInWithEmail(email, password);
-      } else {
+      } else if (!otpStep.active) {
+        const otpRes = await requestSignupEmailOtp({
+          fullName: resolvedName,
+          email,
+          password,
+          challengeToken: humanCheck.challengeToken,
+          challengeAnswer: humanCheck.answer,
+          honeypot: humanCheck.honeypot,
+        });
+
+        if (otpRes.requiresEmailOtp && otpRes.otpToken) {
+          setOtpStep({
+            active: true,
+            otpToken: otpRes.otpToken,
+            maskedEmail: otpRes.maskedEmail || email.trim(),
+            cooldown: otpRes.cooldownSeconds ?? 45,
+          });
+          setOtpCode('');
+          setStatusMessage(
+            `Enter the 6-digit verification code sent to ${otpRes.maskedEmail || email.trim()}.`
+          );
+          return;
+        }
+
         await signUpWithEmail({
-          fullName: fullName.trim() || email.split('@')[0],
+          fullName: resolvedName,
           email,
           password,
           referralCode: normalizeReferralCode(referralCode) || undefined,
@@ -68,7 +152,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           challengeAnswer: humanCheck.answer,
           honeypot: humanCheck.honeypot,
         });
+      } else {
+        await signUpWithEmail({
+          fullName: resolvedName,
+          email,
+          password,
+          referralCode: normalizeReferralCode(referralCode) || undefined,
+          otpToken: otpStep.otpToken,
+          otpCode: otpCode.replace(/\D/g, '').slice(0, 6),
+        });
       }
+
       triggerHurrayEffect({
         badge: mode === 'login' ? 'Welcome Back' : 'Hurray! Account Ready',
         title: mode === 'login' ? 'Signed In Successfully' : 'Account Created',
@@ -78,7 +172,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClose();
     } catch (err) {
       setErrorMessage(formatFirebaseAuthError(err));
-      if (mode === 'register') {
+      if (mode === 'register' && !otpStep.active) {
         setChallengeRefresh((n) => n + 1);
       }
     } finally {
@@ -131,81 +225,145 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
+        {statusMessage && (
+          <div className="mt-3.5 p-3 rounded-xl bg-[#18261E] border border-[#234A31] text-[#86EFAC] text-xs leading-relaxed">
+            {statusMessage}
+          </div>
+        )}
+
         <form onSubmit={handleSubmitEmail} className="mt-5 space-y-3">
-          {mode === 'register' && (
-            <div>
-              <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
-                Full Name
-              </label>
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Alexander Vance"
-                className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
-              />
-            </div>
-          )}
-
-          <div>
-            <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
-              Email Address
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@company.com"
-              className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
-            />
-          </div>
-
-          <div>
-            <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
-              Password
-            </label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
-              className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
-            />
-          </div>
-
-          {mode === 'register' && (
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] text-[#A1A1AA] font-medium">
-                  Referral Code (Optional)
-                </label>
-                {referralCode && (
-                  <span className="text-[10px] font-medium text-[#4ADE80]">
-                    Code Applied
-                  </span>
-                )}
+          {mode === 'register' && otpStep.active ? (
+            <div className="space-y-3.5">
+              <div className="p-3 rounded-xl bg-[#121215] border border-[#242428] text-xs text-[#D4D4D8] flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#4ADE80] shrink-0" />
+                <span>
+                  Code sent to <strong className="text-white">{otpStep.maskedEmail}</strong>
+                </span>
               </div>
-              <input
-                type="text"
-                maxLength={32}
-                value={referralCode}
-                onChange={(e) => setReferralCode(normalizeReferralCode(e.target.value))}
-                placeholder="Enter referral code if invited"
-                className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono uppercase text-white placeholder-[#52525B] focus:outline-none transition"
-              />
-            </div>
-          )}
 
-          {mode === 'register' && (
-            <HumanCheckField
-              compact
-              refreshSignal={challengeRefresh}
-              onChange={setHumanCheck}
-            />
+              <div>
+                <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
+                  6-Digit Verification Code
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  autoFocus
+                  required
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="000000"
+                  className="w-full bg-[#121215] border border-[#242428] focus:border-[#4ADE80] rounded-xl px-3.5 py-2.5 text-center text-xl font-mono font-bold tracking-[0.35em] text-white placeholder-[#3F3F46] focus:outline-none transition"
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-[11px]">
+                <button
+                  type="button"
+                  onClick={handleResendOtp}
+                  disabled={resendingOtp || otpStep.cooldown > 0}
+                  className="inline-flex items-center gap-1 text-[#D4D4D8] hover:text-white disabled:text-[#71717A] cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <RefreshCw className={`w-3 h-3 ${resendingOtp ? 'animate-spin' : ''}`} />
+                  <span>
+                    {otpStep.cooldown > 0 ? `Resend in ${otpStep.cooldown}s` : 'Resend Code'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpStep({ active: false, otpToken: '', maskedEmail: '', cooldown: 0 });
+                    setOtpCode('');
+                    setErrorMessage(null);
+                    setStatusMessage(null);
+                    setChallengeRefresh((n) => n + 1);
+                  }}
+                  className="text-[#A1A1AA] hover:text-white cursor-pointer"
+                >
+                  Change Email
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {mode === 'register' && (
+                <div>
+                  <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Alexander Vance"
+                    className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] text-[#A1A1AA] font-medium block mb-1">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs text-white placeholder-[#52525B] focus:outline-none transition"
+                />
+              </div>
+
+              {mode === 'register' && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-[#A1A1AA] font-medium">
+                      Referral Code (Optional)
+                    </label>
+                    {referralCode && (
+                      <span className="text-[10px] font-medium text-[#4ADE80]">
+                        Code Applied
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(normalizeReferralCode(e.target.value))}
+                    placeholder="Enter referral code if invited"
+                    className="w-full bg-[#121215] border border-[#242428] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono uppercase text-white placeholder-[#52525B] focus:outline-none transition"
+                  />
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <HumanCheckField
+                  compact
+                  refreshSignal={challengeRefresh}
+                  onChange={setHumanCheck}
+                />
+              )}
+            </>
           )}
 
           <button
@@ -216,12 +374,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {loading ? (
               <span className="flex items-center gap-2">
                 <span className="w-3.5 h-3.5 border-2 border-black/30 border-t-black rounded-full animate-spin" />
-                {mode === 'login' ? 'Signing In...' : 'Creating Account...'}
+                {mode === 'login'
+                  ? 'Signing In...'
+                  : otpStep.active
+                    ? 'Verifying & Creating...'
+                    : 'Sending Verification...'}
               </span>
             ) : (
               <>
                 <Lock className="w-3.5 h-3.5" />
-                <span>{mode === 'login' ? 'Sign In' : 'Create Account'}</span>
+                <span>
+                  {mode === 'login'
+                    ? 'Sign In'
+                    : otpStep.active
+                      ? 'Verify & Create Account'
+                      : 'Create Account'}
+                </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </>
             )}
@@ -236,7 +404,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('register');
+                  setOtpStep({ active: false, otpToken: '', maskedEmail: '', cooldown: 0 });
+                  setOtpCode('');
                   setErrorMessage(null);
+                  setStatusMessage(null);
                 }}
                 className="text-white hover:underline font-semibold cursor-pointer"
               >
@@ -250,7 +421,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('login');
+                  setOtpStep({ active: false, otpToken: '', maskedEmail: '', cooldown: 0 });
+                  setOtpCode('');
                   setErrorMessage(null);
+                  setStatusMessage(null);
                 }}
                 className="text-white hover:underline font-semibold cursor-pointer"
               >

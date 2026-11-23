@@ -21,7 +21,6 @@ import {
 import heroArchitectureImg from '../assets/images/hero_wealth_architecture.webp';
 import custodyHardwareImg from '../assets/images/custody_hardware_vault.webp';
 import treasuryDeskImg from '../assets/images/treasury_ledger_desk.webp';
-import { useMadridServerClock } from '../utils/serverTime.ts';
 
 interface LandingViewProps {
   onEnterApp: () => void;
@@ -38,7 +37,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
 }) => {
   const { firebaseUser } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const madridClock = useMadridServerClock();
 
   // Interactive Yield Calculator State
   const [selectedPlanId, setSelectedPlanId] = useState<string>(DEFAULT_PLANS[0].planId);
@@ -317,9 +315,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   <div className="text-left sm:text-right shrink-0">
                     <span className="text-xs font-mono tabular-nums text-[#4ADE80] block">
                       5.00% Daily · Multi-Chain
-                    </span>
-                    <span className="text-[11px] font-mono tabular-nums text-[#A1A1AA] block mt-0.5">
-                      Server Time: {madridClock.time} {madridClock.zoneAbbr}
                     </span>
                   </div>
                 </div>
@@ -730,8 +725,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </section>
 
       {/* FINAL CONVERSION BAND */}
-      <section className="py-16 lg:py-20 bg-[#0A0A0B] border-b border-[#1E1E22]">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-5">
+      <section className="py-5 sm:py-6 bg-[#0A0A0B] border-b border-[#1E1E22]">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-3">
           <div className="inline-flex items-center gap-2 text-xs font-medium text-[#8E8E93]">
             <Layers className="w-4 h-4 text-[#4ADE80]" />
             <span>Indexa Capital · Persistent Mobile &amp; Desktop Vault</span>
@@ -742,7 +737,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           <p className="text-sm sm:text-base text-[#A1A1AA] max-w-xl mx-auto leading-relaxed">
             Access live plan settlements, instant deposit tracking, and direct crypto withdrawals from your browser or installed mobile app.
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-0.5">
             <button
               type="button"
               onClick={() => handlePrimaryAuth('register')}
@@ -759,7 +754,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               Sign In
             </button>
           </div>
-          <div className="pt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[#8E8E93]">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-[#8E8E93]">
             <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
               <Mail className="w-3.5 h-3.5 text-[#4ADE80]" />
               <span>Official Desk Email:</span>
@@ -775,9 +770,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </section>
 
       {/* QUIET INSTITUTIONAL FOOTER */}
-      <footer className="bg-[#070709] py-8 px-4 sm:px-6 lg:px-8 text-xs text-[#71717A] pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-[calc(4rem+env(safe-area-inset-bottom,0px))]">
-        <div className="max-w-7xl mx-auto flex flex-col gap-5">
-          <div className="flex flex-col lg:flex-row items-center justify-between gap-4">
+      <footer className="bg-[#070709] py-3.5 px-4 sm:px-6 lg:px-8 text-xs text-[#71717A] pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:py-4">
+        <div className="max-w-7xl mx-auto flex flex-col gap-3">
+          <div className="flex flex-col lg:flex-row items-center justify-between gap-3">
             <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-4 text-center sm:text-left">
               <span className="whitespace-nowrap">
                 © 2026 Indexa Capital · indexacapitaltrades.com
@@ -786,10 +781,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
               <span className="inline-flex items-center gap-1.5 text-[#A1A1AA]">
                 <MapPin className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
                 <span>HQ: Calle Serrano 213, 1°, B1, Madrid, Madrid 28016, ES</span>
-              </span>
-              <span className="hidden sm:inline text-[#2A2A32]" aria-hidden="true">|</span>
-              <span className="font-mono tabular-nums text-[#8E8E93]">
-                Madrid Time: {madridClock.shortTime} {madridClock.zoneAbbr}
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-5">

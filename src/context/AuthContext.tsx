@@ -12,7 +12,6 @@ import {
 } from 'firebase/auth';
 import {
   doc,
-  getDoc,
   getDocs,
   setDoc,
   deleteDoc,
@@ -22,7 +21,14 @@ import {
   where,
   updateDoc,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, testConnection } from '../firebase/config.ts';
+import {
+  auth,
+  db,
+  googleProvider,
+  testConnection,
+  getDocResilient,
+  isFirestoreOfflineError,
+} from '../firebase/config.ts';
 import { handleFirestoreError, OperationType } from '../firebase/errors.ts';
 import {
   UserProfile,
@@ -57,6 +63,21 @@ import {
   savePendingReferralCode,
 } from '../utils/referral.ts';
 import { syncServerClockOffset } from '../utils/serverTime.ts';
+import {
+  getOrCreateDeviceId,
+  checkDeviceIpSession,
+  verifyDeviceIpOtp,
+  triggerWelcomeEmailBestEffort,
+} from '../services/emailNotifications.ts';
+
+export interface DeviceVerificationState {
+  checking: boolean;
+  required: boolean;
+  otpToken?: string;
+  maskedEmail?: string;
+  detectedIp?: string;
+  cooldownSeconds?: number;
+}
 
 function normalizeWalletNumbers(w: Wallet): Wallet {
   return {
@@ -80,6 +101,9 @@ interface AuthContextType {
   isAdmin: boolean;
   hasDirectoryScope: boolean;
   isAccountDeleted: boolean;
+  deviceVerification: DeviceVerificationState;
+  verifyDeviceOtp: (otpCode: string) => Promise<void>;
+  resendDeviceOtp: () => Promise<number>;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (params: {
@@ -89,6 +113,8 @@ interface AuthContextType {
     referralCode?: string;
     challengeToken?: string;
     challengeAnswer?: string;
+    otpToken?: string;
+    otpCode?: string;
     honeypot?: string;
   }) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
@@ -156,6 +182,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [depositWalletMeta, setDepositWalletMeta] = useState<DepositWalletConfigMeta | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isAccountDeleted, setIsAccountDeleted] = useState(false);
+  const [deviceVerification, setDeviceVerification] = useState<DeviceVerificationState>({
+    checking: false,
+    required: false,
+  });
   const [loading, setLoading] = useState(true);
 
   // Verify Firestore connectivity & synchronize server clock offset on boot
@@ -173,7 +203,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           const isRootAccount = isSystemExcludedEmail(user.email);
           if (!isRootAccount) {
-            const deletedSnap = await getDoc(doc(db, 'deletedUsers', user.uid)).catch(() => null);
+            const { snapshot: deletedSnap } = await getDocResilient(
+              doc(db, 'deletedUsers', user.uid),
+              { retryOnOffline: false }
+            ).catch(() => ({ snapshot: null, offline: true, fromCache: false }));
             if (deletedSnap && deletedSnap.exists()) {
               setIsAccountDeleted(true);
               setUserProfile(null);
@@ -187,13 +220,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsAccountDeleted(false);
 
           const userDocRef = doc(db, 'users', user.uid);
-          const userSnap = await getDoc(userDocRef);
+          const { snapshot: userSnap, offline: userDocOffline } = await getDocResilient(
+            userDocRef,
+            { retryOnOffline: !isRootAccount }
+          );
           const pendingName = localStorage.getItem(PENDING_SIGNUP_NAME_KEY);
           const pendingReferralCode = getPendingReferralCode() || extractReferralCodeFromUrl();
 
           let profile: UserProfile;
           if (isRootAccount) {
-            const existingRootData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
+            const existingRootData =
+              userSnap && userSnap.exists() ? (userSnap.data() as UserProfile) : null;
             if (existingRootData?.pinConfig?.enabled) {
               saveLocalPinConfig(user.uid, existingRootData.pinConfig);
             }
@@ -206,7 +243,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
 
             // Ensure root owner leaves zero directory footprint in users, admins, or referralCodes
-            if (userSnap.exists()) {
+            if (userSnap && userSnap.exists()) {
               deleteDoc(userDocRef).catch(() => {});
             }
             deleteDoc(doc(db, 'admins', user.uid)).catch(() => {});
@@ -234,7 +271,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 ? { defaultPayoutRail: existingRootData.defaultPayoutRail }
                 : {}),
             };
-          } else if (!userSnap.exists()) {
+          } else if (userDocOffline && (!userSnap || !userSnap.exists())) {
+            // Firestore is temporarily offline and the user doc is not cached locally yet:
+            // Hydrate a provisional profile without overwriting Firestore; live onSnapshot will sync once online.
+            const resolvedName =
+              user.displayName?.trim() ||
+              pendingName?.trim() ||
+              user.email?.split('@')[0] ||
+              'Investor';
+            profile = {
+              uid: user.uid,
+              fullName: resolvedName,
+              email: user.email || '',
+              role: 'investor',
+              isAdmin: false,
+              accountStatus: 'active',
+              kycStatus: 'verified',
+              createdAt: new Date().toISOString(),
+              investorTier: 'standard',
+            };
+          } else if (!userSnap || !userSnap.exists()) {
             const resolvedName =
               user.displayName?.trim() ||
               pendingName?.trim() ||
@@ -268,35 +324,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
             try {
               await setDoc(userDocRef, profile);
+              void triggerWelcomeEmailBestEffort();
             } catch (writeErr) {
-              handleFirestoreError(writeErr, OperationType.CREATE, `users/${user.uid}`);
+              if (!isFirestoreOfflineError(writeErr)) {
+                handleFirestoreError(writeErr, OperationType.CREATE, `users/${user.uid}`);
+              }
             }
 
             clearPendingReferralCode();
           } else {
             profile = userSnap.data() as UserProfile;
-            const attribution = await syncUserReferralAttribution({
-              userId: user.uid,
-              fullName: profile.fullName,
-              email: profile.email || user.email || '',
-              existingProfile: profile,
-              pendingReferralCode: !profile.referredByUid ? pendingReferralCode : null,
-            });
+            if (!userDocOffline) {
+              const attribution = await syncUserReferralAttribution({
+                userId: user.uid,
+                fullName: profile.fullName,
+                email: profile.email || user.email || '',
+                existingProfile: profile,
+                pendingReferralCode: !profile.referredByUid ? pendingReferralCode : null,
+              });
 
-            if (!profile.referralCode) {
-              profile = { ...profile, referralCode: attribution.myCode };
-            }
-            if (attribution.referredByUid && !profile.referredByUid) {
-              profile = {
-                ...profile,
-                referredByCode: attribution.referredByCode,
-                referredByUid: attribution.referredByUid,
-                referredTier2Uid: attribution.referredTier2Uid,
-                referredTier3Uid: attribution.referredTier3Uid,
-              };
-              clearPendingReferralCode();
-            } else if (!extractReferralCodeFromUrl()) {
-              clearPendingReferralCode();
+              if (!profile.referralCode) {
+                profile = { ...profile, referralCode: attribution.myCode };
+              }
+              if (attribution.referredByUid && !profile.referredByUid) {
+                profile = {
+                  ...profile,
+                  referredByCode: attribution.referredByCode,
+                  referredByUid: attribution.referredByUid,
+                  referredTier2Uid: attribution.referredTier2Uid,
+                  referredTier3Uid: attribution.referredTier3Uid,
+                };
+                clearPendingReferralCode();
+              } else if (!extractReferralCodeFromUrl()) {
+                clearPendingReferralCode();
+              }
             }
           }
 
@@ -312,7 +373,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUserProfile(profile);
 
           if (isRootAccount) {
-            const wSnap = await getDoc(doc(db, 'wallets', user.uid)).catch(() => null);
+            const { snapshot: wSnap } = await getDocResilient(doc(db, 'wallets', user.uid), {
+              retryOnOffline: false,
+            }).catch(() => ({ snapshot: null, offline: true, fromCache: false }));
+            setWallet(
+              wSnap && wSnap.exists()
+                ? normalizeWalletNumbers(wSnap.data() as Wallet)
+                : {
+                    userId: user.uid,
+                    currency: 'USD',
+                    availableBalance: 0,
+                    reservedBalance: 0,
+                    totalDeposited: 0,
+                    totalWithdrawn: 0,
+                    updatedAt: new Date().toISOString(),
+                  }
+            );
+          } else if (userDocOffline) {
+            const { snapshot: wSnap } = await getDocResilient(doc(db, 'wallets', user.uid), {
+              retryOnOffline: false,
+            }).catch(() => ({ snapshot: null, offline: true, fromCache: false }));
             setWallet(
               wSnap && wSnap.exists()
                 ? normalizeWalletNumbers(wSnap.data() as Wallet)
@@ -337,10 +417,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Ignore
           }
         } catch (error) {
-          console.error('Error initializing authenticated user profile:', error);
+          if (isFirestoreOfflineError(error)) {
+            console.warn('Firestore offline during profile initialization; using cached/provisional state until online.');
+            const fallbackName =
+              user.displayName?.trim() ||
+              localStorage.getItem(PENDING_SIGNUP_NAME_KEY)?.trim() ||
+              user.email?.split('@')[0] ||
+              'Investor';
+            setUserProfile((prev) =>
+              prev ?? {
+                uid: user.uid,
+                fullName: fallbackName,
+                email: user.email || '',
+                role: 'investor',
+                isAdmin: false,
+                accountStatus: 'active',
+                kycStatus: 'verified',
+                createdAt: new Date().toISOString(),
+                investorTier: 'standard',
+                avatar: localStorage.getItem('user_avatar') || 'avatar_1',
+              }
+            );
+            setWallet((prev) =>
+              prev ?? {
+                userId: user.uid,
+                currency: 'USD',
+                availableBalance: 0,
+                reservedBalance: 0,
+                totalDeposited: 0,
+                totalWithdrawn: 0,
+                updatedAt: new Date().toISOString(),
+              }
+            );
+          } else {
+            console.error('Error initializing authenticated user profile:', error);
+          }
         }
       } else {
         setIsAccountDeleted(false);
+        setDeviceVerification({ checking: false, required: false });
         setUserProfile(null);
         setHasAdminDoc(false);
         setWallet(null);
@@ -359,6 +474,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => unsubscribe();
   }, []);
+
+  // Verify recognized Device & IP on active authenticated sessions
+  useEffect(() => {
+    const currentUid = firebaseUser?.uid;
+    if (!currentUid || isAccountDeleted) {
+      setDeviceVerification({ checking: false, required: false });
+      return;
+    }
+
+    let cancelled = false;
+    setDeviceVerification((prev) => ({
+      checking: true,
+      required: prev.required,
+      otpToken: prev.otpToken,
+      maskedEmail: prev.maskedEmail,
+      detectedIp: prev.detectedIp,
+      cooldownSeconds: prev.cooldownSeconds,
+    }));
+
+    checkDeviceIpSession()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.requiresOtp && res.otpToken) {
+          setDeviceVerification({
+            checking: false,
+            required: true,
+            otpToken: res.otpToken,
+            maskedEmail: res.maskedEmail,
+            detectedIp: res.detectedIp,
+            cooldownSeconds: res.cooldownSeconds ?? 45,
+          });
+        } else {
+          setDeviceVerification({ checking: false, required: false });
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn('Device session verification notice:', err);
+        setDeviceVerification({ checking: false, required: false });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser?.uid, isAccountDeleted]);
 
   // Listen to User Profile, Admin record & deletedUsers tombstone in real-time
   useEffect(() => {
@@ -509,7 +669,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Sync official plans and process due/legacy schedules automatically when an admin signs in
   useEffect(() => {
     const adminUid = firebaseUser?.uid;
-    if (!adminUid || !isAdmin || isAccountDeleted || userProfile?.accountStatus === 'suspended') return;
+    if (
+      !adminUid ||
+      !isAdmin ||
+      isAccountDeleted ||
+      deviceVerification.checking ||
+      deviceVerification.required ||
+      userProfile?.accountStatus === 'suspended'
+    ) {
+      return;
+    }
     const settlementActor = hasDirectoryScope ? 'SYSTEM_SETTLEMENT' : adminUid;
     initializeDefaultPlans().catch(() => {});
     processMaturedInvestments(settlementActor).catch(() => {});
@@ -517,12 +686,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       processMaturedInvestments(settlementActor).catch(() => {});
     }, 5 * 60 * 1000);
     return () => window.clearInterval(adminInterval);
-  }, [firebaseUser?.uid, isAdmin, hasDirectoryScope, isAccountDeleted, userProfile?.accountStatus]);
+  }, [
+    firebaseUser?.uid,
+    isAdmin,
+    hasDirectoryScope,
+    isAccountDeleted,
+    deviceVerification.checking,
+    deviceVerification.required,
+    userProfile?.accountStatus,
+  ]);
 
   // Background 24-hour payout calculation & settlement engine for active user plans
   useEffect(() => {
     const currentUid = firebaseUser?.uid;
-    if (!currentUid || isAccountDeleted || userProfile?.accountStatus === 'suspended') return;
+    if (
+      !currentUid ||
+      isAccountDeleted ||
+      deviceVerification.checking ||
+      deviceVerification.required ||
+      userProfile?.accountStatus === 'suspended'
+    ) {
+      return;
+    }
 
     let cancelled = false;
     const runSync = async () => {
@@ -565,7 +750,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [firebaseUser?.uid, isAccountDeleted, userProfile?.accountStatus]);
+  }, [
+    firebaseUser?.uid,
+    isAccountDeleted,
+    deviceVerification.checking,
+    deviceVerification.required,
+    userProfile?.accountStatus,
+  ]);
 
   const signInWithGoogle = async () => {
     googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -583,6 +774,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     referralCode?: string;
     challengeToken?: string;
     challengeAnswer?: string;
+    otpToken?: string;
+    otpCode?: string;
     honeypot?: string;
   }) => {
     const trimmedName = params.fullName.trim();
@@ -602,6 +795,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         password: params.password,
         challengeToken: params.challengeToken || '',
         challengeAnswer: params.challengeAnswer || '',
+        otpToken: params.otpToken || '',
+        otpCode: params.otpCode || '',
+        deviceId: getOrCreateDeviceId(),
         honeypot: params.honeypot || '',
       }),
     });
@@ -651,6 +847,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await sendPasswordResetEmail(auth, email.trim());
   };
 
+  const verifyDeviceOtp = async (otpCode: string) => {
+    if (!deviceVerification.otpToken) {
+      throw new Error('Verification session expired. Request a new code.');
+    }
+    await verifyDeviceIpOtp({
+      otpToken: deviceVerification.otpToken,
+      otpCode,
+    });
+    setDeviceVerification({ checking: false, required: false });
+  };
+
+  const resendDeviceOtp = async (): Promise<number> => {
+    const res = await checkDeviceIpSession({ resend: true });
+    if (res.requiresOtp && res.otpToken) {
+      setDeviceVerification({
+        checking: false,
+        required: true,
+        otpToken: res.otpToken,
+        maskedEmail: res.maskedEmail,
+        detectedIp: res.detectedIp,
+        cooldownSeconds: res.cooldownSeconds ?? 45,
+      });
+      return res.cooldownSeconds ?? 45;
+    }
+    setDeviceVerification({ checking: false, required: false });
+    return 0;
+  };
+
   const logout = async () => {
     const uid = firebaseUser?.uid;
     if (uid) {
@@ -663,6 +887,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     await signOut(auth);
     setIsAccountDeleted(false);
+    setDeviceVerification({ checking: false, required: false });
     setFirebaseUser(null);
     setUserProfile(null);
     setHasAdminDoc(false);
@@ -713,7 +938,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const currentUid = firebaseUser?.uid;
     if (!currentUid) return;
     if (isSystemExcludedEmail(firebaseUser?.email)) {
-      const wSnap = await getDoc(doc(db, 'wallets', currentUid)).catch(() => null);
+      const { snapshot: wSnap } = await getDocResilient(doc(db, 'wallets', currentUid), {
+        retryOnOffline: false,
+      }).catch(() => ({ snapshot: null, offline: true, fromCache: false }));
       if (wSnap && wSnap.exists()) {
         setWallet(normalizeWalletNumbers(wSnap.data() as Wallet));
       }
@@ -726,8 +953,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshProfile = async () => {
     const currentUid = firebaseUser?.uid;
     if (!currentUid || isSystemExcludedEmail(firebaseUser?.email)) return;
-    const snap = await getDoc(doc(db, 'users', currentUid));
-    if (snap.exists()) {
+    const { snapshot: snap } = await getDocResilient(doc(db, 'users', currentUid)).catch(() => ({
+      snapshot: null,
+      offline: true,
+      fromCache: false,
+    }));
+    if (snap && snap.exists()) {
       setUserProfile(snap.data() as UserProfile);
     }
   };
@@ -806,6 +1037,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAdmin,
         hasDirectoryScope,
         isAccountDeleted,
+        deviceVerification,
+        verifyDeviceOtp,
+        resendDeviceOtp,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,

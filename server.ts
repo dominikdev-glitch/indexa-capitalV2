@@ -10,7 +10,21 @@ import type { Request, Response } from 'express';
 import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import type { ServiceAccount } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import {
+  isEmailConfigured,
+  getEmailProvider,
+  maskEmailAddress,
+  sendSignupOtpEmail,
+  sendWelcomeEmail,
+  sendDeviceIpOtpEmail,
+  sendDepositSubmittedEmail,
+  sendDepositApprovedEmail,
+  sendDepositDeclinedEmail,
+  sendWithdrawalRequestedEmail,
+  sendWithdrawalApprovedEmail,
+  sendWithdrawalRejectedEmail,
+} from './server/emailService.ts';
 
 dotenv.config();
 if (fs.existsSync('/etc/secrets/.env')) {
@@ -349,6 +363,34 @@ const CHALLENGE_SECRET = crypto
 const usedChallengeNonces = new Map<string, number>();
 const signupAttemptsByIp = new Map<string, number[]>();
 const signupCreationsByIp = new Map<string, number[]>();
+const otpRequestsByEmail = new Map<string, number[]>();
+const otpAttemptsByNonce = new Map<string, number>();
+const usedOtpNonces = new Map<string, number>();
+const sentNotificationKeys = new Map<string, number>();
+const recentDeviceOtpBySession = new Map<
+  string,
+  {
+    otpToken: string;
+    expiresAt: number;
+    lastSentAt: number;
+    maskedEmail: string;
+    detectedIp: string;
+  }
+>();
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 45 * 1000;
+
+interface OtpTokenPayload {
+  nonce: string;
+  purpose: 'signup' | 'device_ip';
+  target: string;
+  otpHash: string;
+  ipHash: string;
+  deviceHash: string;
+  issuedAt: number;
+  expiresAt: number;
+}
 
 const DISPOSABLE_EMAIL_DOMAINS = new Set([
   '10minutemail.com',
@@ -471,6 +513,166 @@ function verifyChallengeToken(token: string): {
   }
 }
 
+function hashNetworkIdentifier(value: string): string {
+  return crypto
+    .createHmac('sha256', CHALLENGE_SECRET)
+    .update(value)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function hashOtpCode(nonce: string, code: string): string {
+  return crypto
+    .createHmac('sha256', CHALLENGE_SECRET)
+    .update(`${nonce}:${code}`)
+    .digest('hex');
+}
+
+function signOtpToken(payload: OtpTokenPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', CHALLENGE_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyOtpTokenSignature(token: string): OtpTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', CHALLENGE_SECRET).update(encoded).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<OtpTokenPayload>;
+    if (
+      typeof parsed.nonce !== 'string' ||
+      (parsed.purpose !== 'signup' && parsed.purpose !== 'device_ip') ||
+      typeof parsed.target !== 'string' ||
+      typeof parsed.otpHash !== 'string' ||
+      typeof parsed.ipHash !== 'string' ||
+      typeof parsed.deviceHash !== 'string' ||
+      typeof parsed.issuedAt !== 'number' ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      nonce: parsed.nonce,
+      purpose: parsed.purpose,
+      target: parsed.target,
+      otpHash: parsed.otpHash,
+      ipHash: parsed.ipHash,
+      deviceHash: parsed.deviceHash,
+      issuedAt: parsed.issuedAt,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function verifyOtpCodeConstantTime(expectedHash: string, nonce: string, userCode: string): boolean {
+  const cleanCode = userCode.trim();
+  if (!/^\d{6}$/.test(cleanCode)) return false;
+  const actualHash = hashOtpCode(nonce, cleanCode);
+  const aBuf = Buffer.from(actualHash, 'hex');
+  const eBuf = Buffer.from(expectedHash, 'hex');
+  if (aBuf.length === 0 || aBuf.length !== eBuf.length) return false;
+  return crypto.timingSafeEqual(aBuf, eBuf);
+}
+
+function summarizeUserAgent(uaRaw?: string): string {
+  const ua = (uaRaw || '').trim();
+  if (!ua) return 'Web Browser';
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Microsoft Edge';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+
+  let os = 'Desktop';
+  if (/iPhone|iPad|iOS/i.test(ua)) os = 'iOS';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} on ${os}`;
+}
+
+async function isCallerAdminOrRoot(uid: string, email: string): Promise<{ isAdmin: boolean; isRoot: boolean }> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (cleanEmail === ROOT_OWNER_EMAIL) {
+    return { isAdmin: true, isRoot: true };
+  }
+  const [adminSnap, userSnap] = await Promise.all([
+    adminDb.collection('admins').doc(uid).get(),
+    adminDb.collection('users').doc(uid).get(),
+  ]);
+  const userData = userSnap.data() as
+    | { isAdmin?: boolean; isadmin?: boolean; role?: string; accountStatus?: string }
+    | undefined;
+  const hasAdminRole = Boolean(
+    adminSnap.exists ||
+      userData?.isAdmin === true ||
+      userData?.isadmin === true ||
+      userData?.role === 'admin'
+  );
+  return {
+    isAdmin: hasAdminRole && userData?.accountStatus !== 'suspended',
+    isRoot: false,
+  };
+}
+
+async function recordTrustedDeviceAndIp(params: {
+  uid: string;
+  email: string;
+  ipHash: string;
+  deviceHash: string;
+  welcomeSent?: boolean;
+}): Promise<void> {
+  if (!envServiceAccount || !params.uid) return;
+  try {
+    const ref = adminDb.collection('userSecurityState').doc(params.uid);
+    const snap = await ref.get();
+    const existing = snap.exists
+      ? (snap.data() as {
+          trustedIps?: string[];
+          trustedDeviceIds?: string[];
+          welcomeEmailSent?: boolean;
+        })
+      : {};
+    const nextIps = Array.from(
+      new Set([...(Array.isArray(existing.trustedIps) ? existing.trustedIps : []), params.ipHash].filter(Boolean))
+    ).slice(-15);
+    const nextDevices = Array.from(
+      new Set(
+        [...(Array.isArray(existing.trustedDeviceIds) ? existing.trustedDeviceIds : []), params.deviceHash].filter(
+          Boolean
+        )
+      )
+    ).slice(-15);
+
+    await ref.set(
+      {
+        uid: params.uid,
+        email: params.email,
+        trustedIps: nextIps,
+        trustedDeviceIds: nextDevices,
+        lastKnownIpHash: params.ipHash,
+        lastKnownDeviceHash: params.deviceHash,
+        welcomeEmailSent: Boolean(existing.welcomeEmailSent || params.welcomeSent),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('Security state record notice:', err instanceof Error ? err.message : err);
+  }
+}
+
 async function createServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -500,25 +702,15 @@ async function createServer() {
     res.json({ prompt, token });
   });
 
-  app.post('/api/auth/register', async (req: Request, res: Response) => {
+  app.post('/api/auth/send-signup-otp', async (req: Request, res: Response) => {
     try {
       const now = Date.now();
       const ip = getClientIp(req);
 
       const recentAttempts = pruneTimestamps(signupAttemptsByIp, ip, 15 * 60 * 1000, now);
-      if (recentAttempts.length >= 8) {
+      if (recentAttempts.length >= 12) {
         res.status(429).json({
-          error: 'Too many signup attempts from this network. Please wait 15 minutes and try again.',
-        });
-        return;
-      }
-      recentAttempts.push(now);
-      signupAttemptsByIp.set(ip, recentAttempts);
-
-      const dailyCreations = pruneTimestamps(signupCreationsByIp, ip, 24 * 60 * 60 * 1000, now);
-      if (dailyCreations.length >= 6) {
-        res.status(429).json({
-          error: 'Daily account creation limit reached from this network. Please contact support if needed.',
+          error: 'Too many verification requests from this network. Please wait 15 minutes and try again.',
         });
         return;
       }
@@ -530,40 +722,13 @@ async function createServer() {
         challengeToken?: unknown;
         challengeAnswer?: unknown;
         honeypot?: unknown;
+        previousOtpToken?: unknown;
+        deviceId?: unknown;
       };
 
       const honeypot = typeof body.honeypot === 'string' ? body.honeypot.trim() : '';
       if (honeypot.length > 0) {
         res.status(400).json({ error: 'Verification failed. Please refresh the page and try again.' });
-        return;
-      }
-
-      const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : '';
-      const challengeAnswerRaw =
-        typeof body.challengeAnswer === 'string' || typeof body.challengeAnswer === 'number'
-          ? String(body.challengeAnswer).trim()
-          : '';
-      const parsedAnswer = Number(challengeAnswerRaw);
-      const challenge = verifyChallengeToken(challengeToken);
-
-      if (!challenge || !challengeAnswerRaw || !Number.isFinite(parsedAnswer)) {
-        res.status(400).json({ error: 'Please complete the security check before creating your account.' });
-        return;
-      }
-      if (now > challenge.expiresAt) {
-        res.status(400).json({ error: 'Security check expired. Please try again with the new check.' });
-        return;
-      }
-      if (usedChallengeNonces.has(challenge.nonce)) {
-        res.status(400).json({ error: 'Security check already used. Please solve the new check.' });
-        return;
-      }
-      if (now - challenge.issuedAt < 1800) {
-        res.status(400).json({ error: 'Submitted too quickly. Please take a moment and try again.' });
-        return;
-      }
-      if (parsedAnswer !== challenge.answer) {
-        res.status(400).json({ error: 'Security check answer was incorrect. Please try again.' });
         return;
       }
 
@@ -601,12 +766,313 @@ async function createServer() {
         return;
       }
 
-      // Consume nonce immediately before account creation
-      usedChallengeNonces.set(challenge.nonce, challenge.expiresAt);
+      const previousOtpToken =
+        typeof body.previousOtpToken === 'string' ? body.previousOtpToken.trim() : '';
+      let isValidResend = false;
+      let challengeNonceToBurn: { nonce: string; expiresAt: number } | null = null;
+
+      if (previousOtpToken) {
+        const prevParsed = verifyOtpTokenSignature(previousOtpToken);
+        if (
+          prevParsed &&
+          prevParsed.purpose === 'signup' &&
+          prevParsed.target === email &&
+          !usedOtpNonces.has(prevParsed.nonce) &&
+          now <= prevParsed.expiresAt
+        ) {
+          if (now - prevParsed.issuedAt < OTP_RESEND_COOLDOWN_MS) {
+            const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - prevParsed.issuedAt)) / 1000);
+            res.status(429).json({
+              error: `Please wait ${waitSec}s before requesting a new verification code.`,
+            });
+            return;
+          }
+          isValidResend = true;
+        }
+      }
+
+      if (!isValidResend) {
+        const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : '';
+        const challengeAnswerRaw =
+          typeof body.challengeAnswer === 'string' || typeof body.challengeAnswer === 'number'
+            ? String(body.challengeAnswer).trim()
+            : '';
+        const parsedAnswer = Number(challengeAnswerRaw);
+        const challenge = verifyChallengeToken(challengeToken);
+
+        if (!challenge || !challengeAnswerRaw || !Number.isFinite(parsedAnswer)) {
+          res.status(400).json({ error: 'Please complete the security check before continuing.' });
+          return;
+        }
+        if (now > challenge.expiresAt) {
+          res.status(400).json({ error: 'Security check expired. Please solve the new check.' });
+          return;
+        }
+        if (usedChallengeNonces.has(challenge.nonce)) {
+          res.status(400).json({ error: 'Security check already used. Please solve the new check.' });
+          return;
+        }
+        if (now - challenge.issuedAt < 1500) {
+          res.status(400).json({ error: 'Submitted too quickly. Please take a moment and try again.' });
+          return;
+        }
+        if (parsedAnswer !== challenge.answer) {
+          res.status(400).json({ error: 'Security check answer was incorrect. Please try again.' });
+          return;
+        }
+        challengeNonceToBurn = { nonce: challenge.nonce, expiresAt: challenge.expiresAt };
+      }
+
+      if (envServiceAccount) {
+        try {
+          await adminAuth.getUserByEmail(email);
+          res.status(409).json({
+            error: 'An account with this email already exists. Try signing in instead.',
+          });
+          return;
+        } catch (lookupErr: unknown) {
+          const code =
+            typeof lookupErr === 'object' && lookupErr !== null && 'code' in lookupErr
+              ? String((lookupErr as { code?: unknown }).code)
+              : '';
+          if (code !== 'auth/user-not-found') {
+            throw lookupErr;
+          }
+        }
+      }
+
+      if (!isEmailConfigured()) {
+        res.json({
+          ok: true,
+          requiresEmailOtp: false,
+          mode: 'smtp_not_configured',
+        });
+        return;
+      }
+
+      const emailOtpTimes = pruneTimestamps(otpRequestsByEmail, email, 15 * 60 * 1000, now);
+      if (emailOtpTimes.length >= 5) {
+        res.status(429).json({
+          error: 'Too many verification codes sent to this email. Please wait 15 minutes and try again.',
+        });
+        return;
+      }
+
+      const nonce = crypto.randomBytes(16).toString('hex');
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+
+      const emailRes = await sendSignupOtpEmail({
+        to: email,
+        fullName,
+        otpCode,
+        ip,
+      });
+      if (!emailRes.sent) {
+        res.status(502).json({
+          error: 'Could not send verification email right now. Please verify your email address and try again.',
+        });
+        return;
+      }
+
+      if (challengeNonceToBurn) {
+        usedChallengeNonces.set(challengeNonceToBurn.nonce, challengeNonceToBurn.expiresAt);
+      }
+      recentAttempts.push(now);
+      signupAttemptsByIp.set(ip, recentAttempts);
+      emailOtpTimes.push(now);
+      otpRequestsByEmail.set(email, emailOtpTimes);
+
+      for (const [k, exp] of usedOtpNonces.entries()) {
+        if (exp < now) usedOtpNonces.delete(k);
+      }
+
+      const otpToken = signOtpToken({
+        nonce,
+        purpose: 'signup',
+        target: email,
+        otpHash: hashOtpCode(nonce, otpCode),
+        ipHash: hashNetworkIdentifier(ip),
+        deviceHash: deviceId ? hashNetworkIdentifier(deviceId) : '',
+        issuedAt: now,
+        expiresAt: now + OTP_EXPIRY_MS,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        requiresEmailOtp: true,
+        otpToken,
+        maskedEmail: maskEmailAddress(email),
+        cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+      });
+    } catch (err) {
+      console.error('Send signup OTP error:', err);
+      res.status(500).json({ error: 'Could not send verification email. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
+    try {
+      const now = Date.now();
+      const ip = getClientIp(req);
+
+      const recentAttempts = pruneTimestamps(signupAttemptsByIp, ip, 15 * 60 * 1000, now);
+      if (recentAttempts.length >= 12) {
+        res.status(429).json({
+          error: 'Too many signup attempts from this network. Please wait 15 minutes and try again.',
+        });
+        return;
+      }
+      recentAttempts.push(now);
+      signupAttemptsByIp.set(ip, recentAttempts);
+
+      const dailyCreations = pruneTimestamps(signupCreationsByIp, ip, 24 * 60 * 60 * 1000, now);
+      if (dailyCreations.length >= 6) {
+        res.status(429).json({
+          error: 'Daily account creation limit reached from this network. Please contact support if needed.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        fullName?: unknown;
+        email?: unknown;
+        password?: unknown;
+        challengeToken?: unknown;
+        challengeAnswer?: unknown;
+        otpToken?: unknown;
+        otpCode?: unknown;
+        deviceId?: unknown;
+        honeypot?: unknown;
+      };
+
+      const honeypot = typeof body.honeypot === 'string' ? body.honeypot.trim() : '';
+      if (honeypot.length > 0) {
+        res.status(400).json({ error: 'Verification failed. Please refresh the page and try again.' });
+        return;
+      }
+
+      const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+
+      if (fullName.length < 2 || fullName.length > 100 || !/[a-zA-Z\u00C0-\u024F]{2,}/.test(fullName)) {
+        res.status(400).json({ error: 'Please enter your valid full name.' });
+        return;
+      }
+      if (/https?:\/\/|www\./i.test(fullName)) {
+        res.status(400).json({ error: 'Full name cannot contain links or URLs.' });
+        return;
+      }
+
+      const emailMatch = email.match(/^[^\s@]+@([^\s@]+\.[^\s@]{2,})$/);
+      if (!emailMatch || email.length > 150) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      const domain = emailMatch[1].toLowerCase();
+      if (DISPOSABLE_EMAIL_DOMAINS.has(domain)) {
+        res.status(400).json({
+          error: 'Temporary or disposable email addresses are not permitted. Please use your permanent email.',
+        });
+        return;
+      }
+      if (isProtectedRoot(undefined, email)) {
+        res.status(403).json({ error: 'This email address is reserved.' });
+        return;
+      }
+      if (password.length < 6 || password.length > 128) {
+        res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+        return;
+      }
+
+      let challengeToBurn: { nonce: string; expiresAt: number } | null = null;
+      let otpToBurn: { nonce: string; expiresAt: number } | null = null;
+
+      if (isEmailConfigured()) {
+        const otpTokenRaw = typeof body.otpToken === 'string' ? body.otpToken.trim() : '';
+        const otpCodeRaw = typeof body.otpCode === 'string' ? body.otpCode.trim() : '';
+        const otpPayload = verifyOtpTokenSignature(otpTokenRaw);
+
+        if (!otpPayload || otpPayload.purpose !== 'signup' || otpPayload.target !== email) {
+          res.status(400).json({
+            error: 'Email verification session is invalid or missing. Please request a new verification code.',
+          });
+          return;
+        }
+        if (now > otpPayload.expiresAt) {
+          res.status(400).json({ error: 'Verification code expired. Please request a new code.' });
+          return;
+        }
+        if (usedOtpNonces.has(otpPayload.nonce)) {
+          res.status(400).json({ error: 'Verification code already used. Please request a new code.' });
+          return;
+        }
+        const wrongTries = otpAttemptsByNonce.get(otpPayload.nonce) || 0;
+        if (wrongTries >= 5) {
+          usedOtpNonces.set(otpPayload.nonce, otpPayload.expiresAt);
+          res.status(429).json({
+            error: 'Too many incorrect verification codes. Please request a new code.',
+          });
+          return;
+        }
+        if (!verifyOtpCodeConstantTime(otpPayload.otpHash, otpPayload.nonce, otpCodeRaw)) {
+          otpAttemptsByNonce.set(otpPayload.nonce, wrongTries + 1);
+          res.status(400).json({ error: 'Incorrect 6-digit verification code. Please check your email.' });
+          return;
+        }
+        otpToBurn = { nonce: otpPayload.nonce, expiresAt: otpPayload.expiresAt };
+      } else {
+        const challengeToken = typeof body.challengeToken === 'string' ? body.challengeToken.trim() : '';
+        const challengeAnswerRaw =
+          typeof body.challengeAnswer === 'string' || typeof body.challengeAnswer === 'number'
+            ? String(body.challengeAnswer).trim()
+            : '';
+        const parsedAnswer = Number(challengeAnswerRaw);
+        const challenge = verifyChallengeToken(challengeToken);
+
+        if (!challenge || !challengeAnswerRaw || !Number.isFinite(parsedAnswer)) {
+          res.status(400).json({ error: 'Please complete the security check before creating your account.' });
+          return;
+        }
+        if (now > challenge.expiresAt) {
+          res.status(400).json({ error: 'Security check expired. Please try again with the new check.' });
+          return;
+        }
+        if (usedChallengeNonces.has(challenge.nonce)) {
+          res.status(400).json({ error: 'Security check already used. Please solve the new check.' });
+          return;
+        }
+        if (now - challenge.issuedAt < 1800) {
+          res.status(400).json({ error: 'Submitted too quickly. Please take a moment and try again.' });
+          return;
+        }
+        if (parsedAnswer !== challenge.answer) {
+          res.status(400).json({ error: 'Security check answer was incorrect. Please try again.' });
+          return;
+        }
+        challengeToBurn = { nonce: challenge.nonce, expiresAt: challenge.expiresAt };
+      }
+
+      if (challengeToBurn) {
+        usedChallengeNonces.set(challengeToBurn.nonce, challengeToBurn.expiresAt);
+      }
+      if (otpToBurn) {
+        usedOtpNonces.set(otpToBurn.nonce, otpToBurn.expiresAt);
+        otpAttemptsByNonce.delete(otpToBurn.nonce);
+      }
+
+      const ipHash = hashNetworkIdentifier(ip);
+      const deviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
 
       if (!envServiceAccount) {
         dailyCreations.push(now);
         signupCreationsByIp.set(ip, dailyCreations);
+        if (isEmailConfigured()) {
+          void sendWelcomeEmail({ to: email, fullName }).catch(() => {});
+        }
         res.json({ ok: true, mode: 'verified_client' });
         return;
       }
@@ -615,7 +1081,21 @@ async function createServer() {
         email,
         password,
         displayName: fullName,
+        emailVerified: Boolean(otpToBurn),
       });
+
+      const welcomePromise = isEmailConfigured()
+        ? sendWelcomeEmail({ to: email, fullName }).catch(() => ({ sent: false }))
+        : Promise.resolve({ sent: false });
+
+      await recordTrustedDeviceAndIp({
+        uid: userRecord.uid,
+        email,
+        ipHash,
+        deviceHash,
+        welcomeSent: isEmailConfigured(),
+      });
+      void welcomePromise;
 
       const customToken = await adminAuth.createCustomToken(userRecord.uid);
       dailyCreations.push(now);
@@ -646,6 +1126,533 @@ async function createServer() {
       }
       console.error('Register route error:', err);
       res.status(500).json({ error: 'Could not create account right now. Please try again.' });
+    }
+  });
+
+  app.post('/api/auth/device-session-check', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount || !isEmailConfigured()) {
+        res.json({ requiresOtp: false, trusted: true, reason: 'smtp_or_admin_not_configured' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const uid = decoded.uid;
+      const email = (decoded.email || '').trim().toLowerCase();
+      if (!email) {
+        res.json({ requiresOtp: false, trusted: true });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        deviceId?: unknown;
+        resend?: unknown;
+      };
+      const ip = getClientIp(req);
+      const ipHash = hashNetworkIdentifier(ip);
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+      const deviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
+      const deviceSummary = summarizeUserAgent(req.headers['user-agent']);
+
+      const secRef = adminDb.collection('userSecurityState').doc(uid);
+      const secSnap = await secRef.get();
+
+      if (!secSnap.exists) {
+        await recordTrustedDeviceAndIp({
+          uid,
+          email,
+          ipHash,
+          deviceHash,
+        });
+        res.json({ requiresOtp: false, trusted: true, initialized: true });
+        return;
+      }
+
+      const secData = secSnap.data() as {
+        trustedIps?: string[];
+        trustedDeviceIds?: string[];
+      };
+      const trustedIps = Array.isArray(secData.trustedIps) ? secData.trustedIps : [];
+      const trustedDeviceIds = Array.isArray(secData.trustedDeviceIds) ? secData.trustedDeviceIds : [];
+
+      const ipKnown = trustedIps.includes(ipHash);
+      const deviceKnown = deviceHash
+        ? trustedDeviceIds.includes(deviceHash) || (trustedDeviceIds.length === 0 && ipKnown)
+        : ipKnown;
+
+      if (ipKnown && deviceKnown) {
+        if (deviceHash && !trustedDeviceIds.includes(deviceHash)) {
+          await recordTrustedDeviceAndIp({ uid, email, ipHash, deviceHash });
+        }
+        res.json({ requiresOtp: false, trusted: true });
+        return;
+      }
+
+      const now = Date.now();
+      const sessionKey = `${uid}:${ipHash}:${deviceHash}`;
+      const cached = recentDeviceOtpBySession.get(sessionKey);
+      const wantsResend = Boolean(body.resend);
+
+      if (cached && now < cached.expiresAt - 60_000) {
+        if (!wantsResend) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.json({
+            requiresOtp: true,
+            otpToken: cached.otpToken,
+            maskedEmail: cached.maskedEmail,
+            detectedIp: cached.detectedIp,
+            cooldownSeconds: Math.max(
+              0,
+              Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - cached.lastSentAt)) / 1000)
+            ),
+          });
+          return;
+        }
+        if (now - cached.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+          const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - cached.lastSentAt)) / 1000);
+          res.status(429).json({
+            error: `Please wait ${waitSec}s before requesting another security code.`,
+          });
+          return;
+        }
+      }
+
+      const emailOtpTimes = pruneTimestamps(otpRequestsByEmail, email, 15 * 60 * 1000, now);
+      if (emailOtpTimes.length >= 6) {
+        res.status(429).json({
+          error: 'Too many security verification codes sent. Please wait 15 minutes and try again.',
+        });
+        return;
+      }
+
+      let fullName = typeof decoded.name === 'string' ? decoded.name : '';
+      if (!fullName) {
+        const userSnap = await adminDb.collection('users').doc(uid).get().catch(() => null);
+        if (userSnap?.exists) {
+          fullName = String(userSnap.get('fullName') || '');
+        }
+      }
+
+      const nonce = crypto.randomBytes(16).toString('hex');
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const sendRes = await sendDeviceIpOtpEmail({
+        to: email,
+        fullName: fullName || email.split('@')[0],
+        otpCode,
+        ip,
+        deviceSummary,
+        timestampIso: new Date(now).toISOString(),
+      });
+
+      if (!sendRes.sent) {
+        res.status(503).json({
+          error: 'Could not send security verification code right now. Please try again in a moment.',
+        });
+        return;
+      }
+
+      emailOtpTimes.push(now);
+      otpRequestsByEmail.set(email, emailOtpTimes);
+
+      const otpToken = signOtpToken({
+        nonce,
+        purpose: 'device_ip',
+        target: uid,
+        otpHash: hashOtpCode(nonce, otpCode),
+        ipHash,
+        deviceHash,
+        issuedAt: now,
+        expiresAt: now + OTP_EXPIRY_MS,
+      });
+
+      const maskedEmail = maskEmailAddress(email);
+      recentDeviceOtpBySession.set(sessionKey, {
+        otpToken,
+        expiresAt: now + OTP_EXPIRY_MS,
+        lastSentAt: now,
+        maskedEmail,
+        detectedIp: ip,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        requiresOtp: true,
+        otpToken,
+        maskedEmail,
+        detectedIp: ip,
+        cooldownSeconds: Math.round(OTP_RESEND_COOLDOWN_MS / 1000),
+      });
+    } catch (err) {
+      console.error('Device session check error:', err);
+      res.status(500).json({ error: 'Could not verify session security.' });
+    }
+  });
+
+  app.post('/api/auth/verify-device-otp', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount) {
+        res.status(503).json({ error: 'Server authentication service is not configured.' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const uid = decoded.uid;
+      const email = (decoded.email || '').trim().toLowerCase();
+
+      const body = (req.body || {}) as {
+        otpToken?: unknown;
+        otpCode?: unknown;
+        deviceId?: unknown;
+      };
+
+      const otpTokenRaw = typeof body.otpToken === 'string' ? body.otpToken.trim() : '';
+      const otpCodeRaw = typeof body.otpCode === 'string' ? body.otpCode.trim() : '';
+      const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
+      const now = Date.now();
+
+      const otpPayload = verifyOtpTokenSignature(otpTokenRaw);
+      if (!otpPayload || otpPayload.purpose !== 'device_ip' || otpPayload.target !== uid) {
+        res.status(400).json({ error: 'Invalid verification session. Please request a new code.' });
+        return;
+      }
+      if (now > otpPayload.expiresAt) {
+        res.status(400).json({ error: 'Verification code expired. Please request a new code.' });
+        return;
+      }
+      if (usedOtpNonces.has(otpPayload.nonce)) {
+        res.status(400).json({ error: 'Verification code already used. Please request a new code.' });
+        return;
+      }
+
+      const currentDeviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
+      if (otpPayload.deviceHash && currentDeviceHash && otpPayload.deviceHash !== currentDeviceHash) {
+        res.status(400).json({ error: 'Device mismatch. Please request a fresh verification code.' });
+        return;
+      }
+
+      const wrongTries = otpAttemptsByNonce.get(otpPayload.nonce) || 0;
+      if (wrongTries >= 5) {
+        usedOtpNonces.set(otpPayload.nonce, otpPayload.expiresAt);
+        res.status(429).json({
+          error: 'Too many incorrect attempts. Please request a new verification code.',
+        });
+        return;
+      }
+
+      if (!verifyOtpCodeConstantTime(otpPayload.otpHash, otpPayload.nonce, otpCodeRaw)) {
+        otpAttemptsByNonce.set(otpPayload.nonce, wrongTries + 1);
+        res.status(400).json({ error: 'Incorrect 6-digit verification code.' });
+        return;
+      }
+
+      usedOtpNonces.set(otpPayload.nonce, otpPayload.expiresAt);
+      otpAttemptsByNonce.delete(otpPayload.nonce);
+
+      const ipHash = hashNetworkIdentifier(getClientIp(req));
+      const deviceHash = currentDeviceHash || otpPayload.deviceHash;
+      recentDeviceOtpBySession.delete(`${uid}:${otpPayload.ipHash}:${otpPayload.deviceHash}`);
+      recentDeviceOtpBySession.delete(`${uid}:${ipHash}:${deviceHash}`);
+
+      await recordTrustedDeviceAndIp({
+        uid,
+        email,
+        ipHash,
+        deviceHash,
+      });
+
+      res.json({ ok: true, trusted: true });
+    } catch (err) {
+      console.error('Verify device OTP error:', err);
+      res.status(500).json({ error: 'Could not verify code right now.' });
+    }
+  });
+
+  app.post('/api/email/welcome', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount || !isEmailConfigured()) {
+        res.json({ ok: true, sent: false });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const uid = decoded.uid;
+      const email = (decoded.email || '').trim().toLowerCase();
+      if (!email) {
+        res.json({ ok: true, sent: false });
+        return;
+      }
+
+      const secRef = adminDb.collection('userSecurityState').doc(uid);
+      const secSnap = await secRef.get();
+      if (secSnap.exists && secSnap.get('welcomeEmailSent') === true) {
+        res.json({ ok: true, sent: false, alreadySent: true });
+        return;
+      }
+
+      const userSnap = await adminDb.collection('users').doc(uid).get().catch(() => null);
+      const fullName =
+        (userSnap?.exists ? String(userSnap.get('fullName') || '') : '') ||
+        (typeof decoded.name === 'string' ? decoded.name : '') ||
+        email.split('@')[0];
+
+      const sendRes = await sendWelcomeEmail({ to: email, fullName });
+      await secRef.set(
+        {
+          uid,
+          email,
+          welcomeEmailSent: sendRes.sent,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      res.json({ ok: true, sent: sendRes.sent });
+    } catch (err) {
+      console.warn('Welcome email route notice:', err instanceof Error ? err.message : err);
+      res.json({ ok: true, sent: false });
+    }
+  });
+
+  app.post('/api/email/notify', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount || !isEmailConfigured()) {
+        res.json({ ok: true, sent: false });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const callerUid = decoded.uid;
+      const callerEmail = (decoded.email || '').trim().toLowerCase();
+
+      const body = (req.body || {}) as {
+        event?: unknown;
+        recordId?: unknown;
+        sourceCollection?: unknown;
+        reason?: unknown;
+      };
+
+      const event = typeof body.event === 'string' ? body.event.trim() : '';
+      const recordId = typeof body.recordId === 'string' ? body.recordId.trim() : '';
+      const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (!event || !recordId || !/^[a-zA-Z0-9_-]{3,128}$/.test(recordId)) {
+        res.status(400).json({ error: 'Valid event and recordId are required.' });
+        return;
+      }
+
+      const allowedEvents = new Set([
+        'deposit_submitted',
+        'deposit_approved',
+        'deposit_declined',
+        'withdrawal_requested',
+        'withdrawal_approved',
+        'withdrawal_rejected',
+      ]);
+      if (!allowedEvents.has(event)) {
+        res.status(400).json({ error: 'Unsupported notification event.' });
+        return;
+      }
+
+      const dedupeKey = `${event}:${recordId}`;
+      const now = Date.now();
+      for (const [k, ts] of sentNotificationKeys.entries()) {
+        if (now - ts > 24 * 60 * 60 * 1000) sentNotificationKeys.delete(k);
+      }
+      if (sentNotificationKeys.has(dedupeKey)) {
+        res.json({ ok: true, sent: false, deduplicated: true });
+        return;
+      }
+
+      const adminRequiredEvents = new Set([
+        'deposit_approved',
+        'deposit_declined',
+        'withdrawal_approved',
+        'withdrawal_rejected',
+      ]);
+      const callerPerms = await isCallerAdminOrRoot(callerUid, callerEmail);
+      if (adminRequiredEvents.has(event) && !callerPerms.isAdmin) {
+        res.status(403).json({ error: 'Administrator privileges required for this notification.' });
+        return;
+      }
+
+      const resolveRecipient = async (targetUid: string): Promise<{ email: string; fullName: string } | null> => {
+        if (!targetUid) return null;
+        const userSnap = await adminDb.collection('users').doc(targetUid).get().catch(() => null);
+        let email = userSnap?.exists ? String(userSnap.get('email') || '').trim() : '';
+        let fullName = userSnap?.exists ? String(userSnap.get('fullName') || '').trim() : '';
+        if (!email || !fullName) {
+          const authRec = await adminAuth.getUser(targetUid).catch(() => null);
+          if (authRec) {
+            email = email || (authRec.email || '').trim();
+            fullName = fullName || (authRec.displayName || '').trim();
+          }
+        }
+        if (!email) return null;
+        return { email, fullName: fullName || email.split('@')[0] };
+      };
+
+      let sendResult: { sent: boolean; messageId?: string; error?: string } = { sent: false };
+
+      if (
+        event === 'deposit_submitted' ||
+        event === 'deposit_approved' ||
+        event === 'deposit_declined'
+      ) {
+        const requestedCol = body.sourceCollection === 'depositTickets' ? 'depositTickets' : 'transactions';
+        let docSnap = await adminDb.collection(requestedCol).doc(recordId).get();
+        if (!docSnap.exists) {
+          const altCol = requestedCol === 'depositTickets' ? 'transactions' : 'depositTickets';
+          docSnap = await adminDb.collection(altCol).doc(recordId).get();
+        }
+        if (!docSnap.exists) {
+          res.status(404).json({ error: 'Deposit record not found.' });
+          return;
+        }
+        const tx = docSnap.data() as {
+          userId?: string;
+          amount?: number;
+          reference?: string;
+          cryptoCurrency?: string;
+          cryptoNetwork?: string;
+          txHash?: string;
+          proofNote?: string;
+          userEmail?: string;
+          userName?: string;
+        };
+        if (!tx.userId || (tx.userId !== callerUid && !callerPerms.isAdmin)) {
+          res.status(403).json({ error: 'Not authorized to notify for this deposit.' });
+          return;
+        }
+        const recipient =
+          (await resolveRecipient(tx.userId)) ||
+          (tx.userEmail ? { email: tx.userEmail, fullName: tx.userName || 'Investor' } : null);
+        if (!recipient) {
+          res.json({ ok: true, sent: false });
+          return;
+        }
+
+        if (event === 'deposit_submitted') {
+          sendResult = await sendDepositSubmittedEmail({
+            to: recipient.email,
+            fullName: recipient.fullName,
+            amountUsd: Number(tx.amount || 0),
+            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+            cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+            reference: tx.reference || recordId,
+            txHash: tx.txHash || '',
+          });
+        } else if (event === 'deposit_approved') {
+          sendResult = await sendDepositApprovedEmail({
+            to: recipient.email,
+            fullName: recipient.fullName,
+            amountUsd: Number(tx.amount || 0),
+            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+            cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+            reference: tx.reference || recordId,
+            txHash: tx.txHash,
+          });
+        } else {
+          sendResult = await sendDepositDeclinedEmail({
+            to: recipient.email,
+            fullName: recipient.fullName,
+            amountUsd: Number(tx.amount || 0),
+            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+            reference: tx.reference || recordId,
+            reason: reason || tx.proofNote || 'Verification could not be completed',
+          });
+        }
+      } else {
+        const wdSnap = await adminDb.collection('withdrawalRequests').doc(recordId).get();
+        if (!wdSnap.exists) {
+          res.status(404).json({ error: 'Withdrawal request not found.' });
+          return;
+        }
+        const wd = wdSnap.data() as {
+          userId?: string;
+          userEmail?: string;
+          userName?: string;
+          amount?: number;
+          cryptoCurrency?: string;
+          cryptoNetwork?: string;
+          destination?: string;
+          payoutTxHash?: string;
+          rejectionReason?: string;
+        };
+        if (!wd.userId || (wd.userId !== callerUid && !callerPerms.isAdmin)) {
+          res.status(403).json({ error: 'Not authorized to notify for this withdrawal.' });
+          return;
+        }
+        const recipient =
+          (await resolveRecipient(wd.userId)) ||
+          (wd.userEmail ? { email: wd.userEmail, fullName: wd.userName || 'Investor' } : null);
+        if (!recipient) {
+          res.json({ ok: true, sent: false });
+          return;
+        }
+
+        if (event === 'withdrawal_requested') {
+          sendResult = await sendWithdrawalRequestedEmail({
+            to: recipient.email,
+            fullName: recipient.fullName,
+            amountUsd: Number(wd.amount || 0),
+            cryptoCurrency: wd.cryptoCurrency || 'USDT',
+            cryptoNetwork: wd.cryptoNetwork || 'TRC20',
+            destination: wd.destination || '',
+            requestId: recordId,
+          });
+        } else if (event === 'withdrawal_approved') {
+          sendResult = await sendWithdrawalApprovedEmail({
+            to: recipient.email,
+            fullName: recipient.fullName,
+            amountUsd: Number(wd.amount || 0),
+            cryptoCurrency: wd.cryptoCurrency || 'USDT',
+            cryptoNetwork: wd.cryptoNetwork || 'TRC20',
+            destination: wd.destination || '',
+            requestId: recordId,
+            payoutTxHash: wd.payoutTxHash,
+          });
+        } else {
+          sendResult = await sendWithdrawalRejectedEmail({
+            to: recipient.email,
+            fullName: recipient.fullName,
+            amountUsd: Number(wd.amount || 0),
+            cryptoCurrency: wd.cryptoCurrency || 'USDT',
+            destination: wd.destination || '',
+            requestId: recordId,
+            reason: reason || wd.rejectionReason || 'Returned to available balance',
+          });
+        }
+      }
+
+      if (sendResult.sent) {
+        sentNotificationKeys.set(dedupeKey, now);
+      }
+      res.json({ ok: true, sent: sendResult.sent });
+    } catch (err) {
+      console.warn('Email notify route notice:', err instanceof Error ? err.message : err);
+      res.json({ ok: true, sent: false });
     }
   });
 
@@ -1210,10 +2217,460 @@ async function createServer() {
     }
   });
 
+  const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+  const activeSettlementKeys = new Set<string>();
+
+  function roundUsd(n: number): number {
+    return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+  }
+
+  function toMillisAdmin(value: unknown, fallbackIso?: string): number {
+    if (value && typeof value === 'object') {
+      const ts = value as { toMillis?: () => number; seconds?: number; _seconds?: number; nanoseconds?: number; _nanoseconds?: number };
+      if (typeof ts.toMillis === 'function') {
+        return ts.toMillis();
+      }
+      const secs = typeof ts.seconds === 'number' ? ts.seconds : ts._seconds;
+      const nanos = typeof ts.nanoseconds === 'number' ? ts.nanoseconds : ts._nanoseconds;
+      if (typeof secs === 'number' && Number.isFinite(secs)) {
+        return secs * 1000 + Math.floor((nanos || 0) / 1e6);
+      }
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && value.trim()) {
+      const parsed = Date.parse(value);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    if (fallbackIso && fallbackIso.trim()) {
+      const parsedFallback = Date.parse(fallbackIso);
+      if (!Number.isNaN(parsedFallback)) return parsedFallback;
+    }
+    return Date.now();
+  }
+
+  function hasTimestampAdmin(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const ts = value as { toMillis?: () => number; seconds?: number; _seconds?: number };
+    return (
+      typeof ts.toMillis === 'function' ||
+      typeof ts.seconds === 'number' ||
+      typeof ts._seconds === 'number'
+    );
+  }
+
+  interface SettlementCycleDetail {
+    planName: string;
+    amount: number;
+    cycle: number;
+    cyclesTotal: number;
+    matured: boolean;
+  }
+
+  interface ServerSettlementSummary {
+    cyclesSettled: number;
+    maturedCount: number;
+    totalCredited: number;
+    details: SettlementCycleDetail[];
+  }
+
+  async function settleDueInvestmentsWithAdmin(filterUserId?: string): Promise<ServerSettlementSummary> {
+    const lockKey = filterUserId || '__GLOBAL__';
+    if (activeSettlementKeys.has(lockKey)) {
+      return { cyclesSettled: 0, maturedCount: 0, totalCredited: 0, details: [] };
+    }
+    if (!filterUserId && activeSettlementKeys.size > 0) {
+      return { cyclesSettled: 0, maturedCount: 0, totalCredited: 0, details: [] };
+    }
+
+    activeSettlementKeys.add(lockKey);
+    let cyclesSettled = 0;
+    let maturedCount = 0;
+    let totalCredited = 0;
+    const details: SettlementCycleDetail[] = [];
+
+    try {
+      const invSnap = filterUserId
+        ? await adminDb.collection('investments').where('userId', '==', filterUserId).get()
+        : await adminDb.collection('investments').where('status', '==', 'active').get();
+
+      const activeDocs = invSnap.docs.filter((d) => {
+        const data = d.data() as { status?: string; principal?: number };
+        return data.status === 'active' && Number(data.principal || 0) > 0;
+      });
+
+      for (const invDoc of activeDocs) {
+        const inv = invDoc.data() as Record<string, unknown>;
+        const invId = String(inv.investmentId || invDoc.id);
+        const userId = String(inv.userId || '').trim();
+        const principal = Number(inv.principal || 0);
+        if (!userId || !Number.isFinite(principal) || principal <= 0) continue;
+
+        const cyclesTotal = Math.max(1, Math.round(Number(inv.cyclesTotal || inv.durationDays || 10)));
+        const effectiveRate = Number(inv.dailyRate || inv.rateSnapshot || 5);
+        const dailyProfit =
+          Number(inv.dailyProfit) > 0
+            ? roundUsd(Number(inv.dailyProfit))
+            : roundUsd(principal * (effectiveRate / 100));
+        const planName = String(inv.planName || 'Investment Plan');
+        const startFallback =
+          typeof inv.startDate === 'string'
+            ? inv.startDate
+            : typeof inv.createdAt === 'string'
+              ? inv.createdAt
+              : undefined;
+        const startMs = toMillisAdmin(inv.startAt, startFallback);
+
+        let currentPayouts = Math.max(0, Math.round(Number(inv.payoutsCompleted || 0)));
+        let nextMs = hasTimestampAdmin(inv.nextPayoutAt)
+          ? toMillisAdmin(inv.nextPayoutAt)
+          : typeof inv.nextPayoutDate === 'string' && !Number.isNaN(Date.parse(inv.nextPayoutDate))
+            ? Date.parse(inv.nextPayoutDate)
+            : startMs + (currentPayouts + 1) * ONE_DAY_MS;
+
+        // Backfill missing schedule timestamps/dailyProfit on legacy or admin-created active positions
+        if (!hasTimestampAdmin(inv.nextPayoutAt) || !hasTimestampAdmin(inv.startAt) || !(Number(inv.dailyProfit) > 0)) {
+          await invDoc.ref.set(
+            {
+              startAt: hasTimestampAdmin(inv.startAt) ? inv.startAt : Timestamp.fromMillis(startMs),
+              nextPayoutAt: Timestamp.fromMillis(nextMs),
+              nextPayoutDate: new Date(nextMs).toISOString(),
+              dailyProfit,
+              payoutsCompleted: currentPayouts,
+              accruedReturns: Number(inv.accruedReturns || 0),
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+        }
+
+        const walletRef = adminDb.collection('wallets').doc(userId);
+        const maxLoopSteps = Math.max(1, cyclesTotal - currentPayouts + 1);
+
+        for (let step = 0; step < maxLoopSteps; step++) {
+          const nowMs = Date.now();
+          if (currentPayouts < cyclesTotal && nowMs < nextMs) {
+            break;
+          }
+
+          let committedThisCycle = false;
+          let cycleAmount = 0;
+          let cycleNumber = currentPayouts;
+          let cycleMatured = false;
+
+          await adminDb.runTransaction(async (tx) => {
+            const [freshInvSnap, walletSnap] = await Promise.all([
+              tx.get(invDoc.ref),
+              tx.get(walletRef),
+            ]);
+            if (!freshInvSnap.exists) return;
+
+            const freshInv = freshInvSnap.data() as Record<string, unknown>;
+            if (freshInv.status !== 'active') return;
+
+            const freshPayouts = Math.max(0, Math.round(Number(freshInv.payoutsCompleted || 0)));
+            const freshCyclesTotal = Math.max(1, Math.round(Number(freshInv.cyclesTotal || freshInv.durationDays || 10)));
+            const freshNextMs = hasTimestampAdmin(freshInv.nextPayoutAt)
+              ? toMillisAdmin(freshInv.nextPayoutAt)
+              : nextMs;
+
+            // Handle plans that already hit all cycles but remained marked 'active'
+            if (freshPayouts >= freshCyclesTotal) {
+              const nowIso = new Date().toISOString();
+              tx.update(invDoc.ref, {
+                status: 'matured',
+                settledAt: freshInv.settledAt || nowIso,
+                settlementReference: freshInv.settlementReference || `SETTLE-${invId}`,
+                updatedAt: nowIso,
+              });
+              currentPayouts = freshPayouts;
+              nextMs = freshNextMs;
+              return;
+            }
+
+            const txNowMs = Date.now();
+            if (txNowMs < freshNextMs) {
+              nextMs = freshNextMs;
+              return;
+            }
+
+            const newPayoutsCount = freshPayouts + 1;
+            const isFullyMatured = newPayoutsCount >= freshCyclesTotal;
+            const nextCycleMs = freshNextMs + ONE_DAY_MS;
+            const nextCycleTs = Timestamp.fromMillis(nextCycleMs);
+            const newAccrued = roundUsd(Number(freshInv.accruedReturns || 0) + dailyProfit);
+            const payoutTotalToUser = isFullyMatured
+              ? roundUsd(dailyProfit + principal)
+              : dailyProfit;
+            const nowIso = new Date(txNowMs).toISOString();
+
+            const txId = `TX-AUTO-${invId}-C${newPayoutsCount}`;
+            const legacyEngTxId = `TX-ENG-${invId}-C${newPayoutsCount}`;
+            const txRef = adminDb.collection('transactions').doc(txId);
+            const legacyEngRef = adminDb.collection('transactions').doc(legacyEngTxId);
+
+            const [existingAutoTx, existingEngTx] = await Promise.all([
+              tx.get(txRef),
+              tx.get(legacyEngRef),
+            ]);
+
+            if (existingAutoTx.exists || existingEngTx.exists) {
+              // Deterministic cycle already paid previously; advance pointer only without double-crediting
+              tx.update(invDoc.ref, {
+                payoutsCompleted: newPayoutsCount,
+                accruedReturns: Math.max(newAccrued, roundUsd(dailyProfit * newPayoutsCount)),
+                dailyProfit,
+                lastPayoutDate: nowIso,
+                nextPayoutDate: new Date(nextCycleMs).toISOString(),
+                nextPayoutAt: nextCycleTs,
+                status: isFullyMatured ? 'matured' : 'active',
+                updatedAt: nowIso,
+                ...(isFullyMatured
+                  ? { settledAt: nowIso, settlementReference: `SETTLE-${invId}` }
+                  : {}),
+              });
+              currentPayouts = newPayoutsCount;
+              nextMs = nextCycleMs;
+              return;
+            }
+
+            const walletData = walletSnap.exists
+              ? (walletSnap.data() as {
+                  availableBalance?: number;
+                  reservedBalance?: number;
+                  totalDeposited?: number;
+                  totalWithdrawn?: number;
+                })
+              : null;
+
+            const prevAvail = Number(walletData?.availableBalance || 0);
+            const prevReserved = Number(walletData?.reservedBalance || 0);
+            const nextAvail = roundUsd(prevAvail + payoutTotalToUser);
+            const nextRes = isFullyMatured
+              ? roundUsd(Math.max(0, prevReserved - principal))
+              : prevReserved;
+
+            const ledDr = `LED-DR-AUTO-${invId}-C${newPayoutsCount}`;
+            const ledCr = `LED-CR-AUTO-${invId}-C${newPayoutsCount}`;
+            const notifId = `NOTIF-AUTO-${invId}-C${newPayoutsCount}`;
+
+            tx.update(invDoc.ref, {
+              payoutsCompleted: newPayoutsCount,
+              accruedReturns: newAccrued,
+              dailyProfit,
+              lastPayoutDate: nowIso,
+              nextPayoutDate: new Date(nextCycleMs).toISOString(),
+              nextPayoutAt: nextCycleTs,
+              status: isFullyMatured ? 'matured' : 'active',
+              updatedAt: nowIso,
+              ...(isFullyMatured
+                ? { settledAt: nowIso, settlementReference: `SETTLE-${invId}` }
+                : {}),
+            });
+
+            if (walletSnap.exists) {
+              tx.update(walletRef, {
+                availableBalance: nextAvail,
+                reservedBalance: nextRes,
+                lastSettledInvestmentId: invId,
+                updatedAt: nowIso,
+              });
+            } else {
+              tx.set(walletRef, {
+                userId,
+                currency: 'USD',
+                availableBalance: nextAvail,
+                reservedBalance: nextRes,
+                totalDeposited: 0,
+                totalWithdrawn: 0,
+                lastSettledInvestmentId: invId,
+                updatedAt: nowIso,
+              });
+            }
+
+            tx.set(txRef, {
+              transactionId: txId,
+              userId,
+              type: isFullyMatured ? 'maturity_payout' : 'daily_roi_payout',
+              amount: payoutTotalToUser,
+              currency: 'USD',
+              status: 'completed',
+              reference: `${invId}-DAY-${newPayoutsCount}`,
+              description: isFullyMatured
+                ? `Final Cycle & Principal Return: ${planName} (Cycle ${newPayoutsCount}/${freshCyclesTotal} + $${principal.toLocaleString()} Principal)`
+                : `Auto Daily ${effectiveRate}% ROI: ${planName} (Cycle ${newPayoutsCount} of ${freshCyclesTotal})`,
+              createdAt: nowIso,
+              completedAt: nowIso,
+            });
+
+            tx.set(adminDb.collection('ledgerEntries').doc(ledDr), {
+              entryId: ledDr,
+              accountId: 'INDEXA_TRADING_RESERVE',
+              transactionId: txId,
+              entryType: 'debit',
+              debit: payoutTotalToUser,
+              credit: 0,
+              currency: 'USD',
+              createdAt: nowIso,
+              memo: `Auto 24h yield settlement for ${invId} cycle ${newPayoutsCount}`,
+            });
+
+            tx.set(adminDb.collection('ledgerEntries').doc(ledCr), {
+              entryId: ledCr,
+              accountId: userId,
+              transactionId: txId,
+              entryType: 'credit',
+              debit: 0,
+              credit: payoutTotalToUser,
+              currency: 'USD',
+              createdAt: nowIso,
+              memo: `Auto 24h yield credited for ${invId} cycle ${newPayoutsCount}`,
+            });
+
+            tx.set(adminDb.collection('notifications').doc(notifId), {
+              id: notifId,
+              userId,
+              title: isFullyMatured ? 'Plan Matured & Settled' : `Auto ${effectiveRate}% Return Credited`,
+              message: isFullyMatured
+                ? `${planName} finished all ${freshCyclesTotal} cycles. $${payoutTotalToUser.toLocaleString()} was added to your balance.`
+                : `Cycle ${newPayoutsCount}/${freshCyclesTotal} settled for ${planName}. +$${dailyProfit.toLocaleString()} added to your balance.`,
+              type: isFullyMatured ? 'maturity' : 'investment',
+              read: false,
+              createdAt: nowIso,
+            });
+
+            currentPayouts = newPayoutsCount;
+            nextMs = nextCycleMs;
+            committedThisCycle = true;
+            cycleAmount = payoutTotalToUser;
+            cycleNumber = newPayoutsCount;
+            cycleMatured = isFullyMatured;
+          });
+
+          if (committedThisCycle) {
+            cyclesSettled++;
+            if (cycleMatured) maturedCount++;
+            totalCredited = roundUsd(totalCredited + cycleAmount);
+            details.push({
+              planName,
+              amount: cycleAmount,
+              cycle: cycleNumber,
+              cyclesTotal,
+              matured: cycleMatured,
+            });
+          } else {
+            break;
+          }
+        }
+      }
+
+      return { cyclesSettled, maturedCount, totalCredited, details };
+    } finally {
+      activeSettlementKeys.delete(lockKey);
+    }
+  }
+
+  app.get('/api/server-time', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const nowMs = Date.now();
+    res.json({ nowMs, nowIso: new Date(nowMs).toISOString() });
+  });
+
+  app.post('/api/investments/sync', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount) {
+        res.status(503).json({ error: 'Server-side Admin credentials not configured.' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const userSnap = await adminDb.collection('users').doc(decoded.uid).get();
+      const userData = userSnap.data() as { accountStatus?: string } | undefined;
+      if (userData?.accountStatus === 'suspended') {
+        res.status(403).json({ error: 'Account is suspended.' });
+        return;
+      }
+
+      const result = await settleDueInvestmentsWithAdmin(decoded.uid);
+      res.json(result);
+    } catch (err: unknown) {
+      console.error('User investment sync error:', err);
+      if (isIamPermissionError(err)) {
+        res.status(503).json({ error: 'Server settlement unavailable without IAM credentials.' });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Failed to sync investment returns.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/admin/investments/process-due', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount) {
+        res.status(503).json({ error: 'Server-side Admin credentials not configured.' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const callerUid = decoded.uid;
+      const callerEmail = (decoded.email || '').trim().toLowerCase();
+      if (callerEmail !== ROOT_OWNER_EMAIL) {
+        const [adminSnap, userSnap] = await Promise.all([
+          adminDb.collection('admins').doc(callerUid).get(),
+          adminDb.collection('users').doc(callerUid).get(),
+        ]);
+        const userData = userSnap.data() as
+          | { isAdmin?: boolean; isadmin?: boolean; role?: string; accountStatus?: string }
+          | undefined;
+        const hasAdminRole = Boolean(
+          adminSnap.exists ||
+            userData?.isAdmin === true ||
+            userData?.isadmin === true ||
+            userData?.role === 'admin'
+        );
+        if (!hasAdminRole || userData?.accountStatus === 'suspended') {
+          res.status(403).json({ error: 'Administrator privileges required.' });
+          return;
+        }
+      }
+
+      const result = await settleDueInvestmentsWithAdmin();
+      res.json({
+        settledCount: result.cyclesSettled,
+        totalSettledAmount: result.totalCredited,
+        skippedCount: 0,
+      });
+    } catch (err: unknown) {
+      console.error('Admin investment settlement error:', err);
+      if (isIamPermissionError(err)) {
+        res.status(503).json({ error: 'Server settlement unavailable without IAM credentials.' });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Failed to process due investments.';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
       adminConfigured: Boolean(envServiceAccount),
+      emailConfigured: isEmailConfigured(),
+      emailProvider: getEmailProvider(),
+      smtpConfigured: isEmailConfigured(),
       projectId: firebaseConfig.projectId,
     });
   });
@@ -1241,6 +2698,19 @@ async function createServer() {
 
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on 0.0.0.0:${port}`);
+    if (envServiceAccount) {
+      // Run automatic 24/7 investment cycle settlement sweep 10s after boot, then every 60s
+      setTimeout(() => {
+        settleDueInvestmentsWithAdmin().catch((err) => {
+          console.warn('Initial settlement sweep notice:', err instanceof Error ? err.message : err);
+        });
+      }, 10_000);
+      setInterval(() => {
+        settleDueInvestmentsWithAdmin().catch((err) => {
+          console.warn('Periodic settlement sweep notice:', err instanceof Error ? err.message : err);
+        });
+      }, 60_000);
+    }
   });
 }
 
