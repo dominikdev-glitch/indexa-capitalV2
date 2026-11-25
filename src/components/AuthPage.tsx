@@ -290,18 +290,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     <div className="min-h-[100dvh] w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white flex flex-col pb-[env(safe-area-inset-bottom,0px)]">
       {/* Clean Three-Zone Top Bar */}
       <header className="w-full border-b border-[#1E1E22] bg-[#0A0A0B]/90 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
           <button
             type="button"
             onClick={() => onNavigatePage('landing')}
-            className="flex items-center gap-3 cursor-pointer text-left shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-lg"
+            className="flex items-center gap-2 sm:gap-3 min-w-0 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-lg"
           >
             <img
               src="/logo.jpeg"
               alt="Indexa Capital"
-              className="h-8 w-8 rounded-lg object-cover border border-[#2E2E34]"
+              className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-cover border border-[#2E2E34] shrink-0"
             />
-            <span className="font-bold text-sm tracking-tight text-white whitespace-nowrap">
+            <span className="font-bold text-xs sm:text-sm tracking-tight text-white truncate">
               INDEXA CAPITAL
             </span>
           </button>
@@ -337,12 +337,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <LanguageSwitcher variant="labeled" compactOnMobile align="right" />
             <button
               type="button"
               onClick={() => onNavigatePage('landing')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D4D4D8] hover:text-white px-3 py-2 rounded-xl border border-[#242428] hover:border-[#3A3A42] bg-[#111114] transition whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 text-xs font-medium text-[#D4D4D8] hover:text-white px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-[#242428] hover:border-[#3A3A42] bg-[#111114] transition whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Back to Home</span>
@@ -431,7 +431,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div className="bg-[#0D0D10] border border-[#242428] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
               {/* Header & Mode Switcher */}
               <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                       {mode === 'login' && 'Sign In'}
@@ -444,7 +444,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       {mode === 'reset' && 'Enter your email and we will send you a reset link.'}
                     </p>
                   </div>
-                  <LanguageSwitcher variant="labeled" align="right" className="shrink-0" />
+                  <div className="sm:hidden w-full">
+                    <LanguageSwitcher variant="full" align="left" />
+                  </div>
+                  <LanguageSwitcher
+                    variant="labeled"
+                    align="right"
+                    className="hidden sm:inline-block shrink-0"
+                  />
                 </div>
 
                 {mode !== 'reset' && (

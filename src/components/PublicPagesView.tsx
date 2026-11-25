@@ -130,21 +130,21 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
     <div className="min-h-screen w-full bg-[#000000] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white flex flex-col">
       {/* Shared Institutional Header */}
       <header className="sticky top-0 z-50 bg-black/90 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-2 sm:gap-3">
           <div
             onClick={() => handleNavClick('landing')}
-            className="flex items-center gap-3 cursor-pointer group select-none"
+            className="flex items-center gap-2 sm:gap-3 min-w-0 cursor-pointer group select-none"
           >
             <img
               src="/logo.jpeg"
               alt="Indexa Capital"
-              className="h-8 w-auto rounded-lg object-contain border border-[#2E2E34] transition group-hover:border-white/40"
+              className="h-7 w-7 sm:h-8 sm:w-auto rounded-lg object-contain border border-[#2E2E34] transition group-hover:border-white/40 shrink-0"
             />
-            <div>
-              <span className="font-bold text-sm tracking-tight text-white block">
+            <div className="min-w-0">
+              <span className="font-bold text-xs sm:text-sm tracking-tight text-white block truncate">
                 INDEXA CAPITAL
               </span>
-              <span className="text-[9px] uppercase tracking-wider text-[#71717A] block font-medium">
+              <span className="hidden sm:block text-[9px] uppercase tracking-wider text-[#71717A] font-medium">
                 Digital Wealth Custody
               </span>
             </div>
@@ -165,7 +165,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
             ))}
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <LanguageSwitcher variant="compact" align="right" />
             <button
               type="button"
@@ -185,9 +185,10 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
             <button
               type="button"
               onClick={() => onEnterApp()}
-              className="text-xs bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-3.5 sm:px-4 py-2 rounded-xl transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="text-xs bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-bold px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl transition flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer active:scale-95"
             >
-              <span>Get Started</span>
+              <span className="sm:hidden">Start</span>
+              <span className="hidden sm:inline">Get Started</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button

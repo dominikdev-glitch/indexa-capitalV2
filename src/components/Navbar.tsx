@@ -23,21 +23,21 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 w-full bg-[#0A0A0B]/95 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
-      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
+      <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2">
         {/* Left: Brand Logo */}
         <div
           onClick={() => setActiveTab('dashboard')}
-          className="flex items-center gap-2 cursor-pointer select-none active:opacity-80 transition shrink-0"
+          className="flex items-center gap-2 cursor-pointer select-none active:opacity-80 transition min-w-0 shrink"
         >
           <img
             src="/logo.jpeg"
             alt="Indexa Capital"
-            className="h-8 sm:h-9 w-auto max-h-9 max-w-[150px] sm:max-w-[200px] object-contain rounded-lg shadow-sm"
+            className="h-7 sm:h-9 w-auto max-h-9 max-w-[116px] sm:max-w-[200px] object-contain rounded-lg shadow-sm"
           />
         </div>
 
         {/* Right: Translator, PWA Install, Notifications Bell & Profile Avatar */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
           <LanguageSwitcher variant="compact" align="right" />
           <PWAInstallButton variant="compact" />
           <button

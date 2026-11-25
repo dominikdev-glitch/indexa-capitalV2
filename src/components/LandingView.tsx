@@ -82,12 +82,12 @@ export const LandingView: React.FC<LandingViewProps> = ({
     <div className="min-h-screen w-full bg-[#0A0A0B] text-[#F4F4F5] font-sans selection:bg-white/20 selection:text-white">
       {/* Three-Zone Institutional Top Bar */}
       <header className="sticky top-0 z-50 w-full bg-[#0A0A0B]/92 backdrop-blur-md border-b border-[#1E1E22] pt-[env(safe-area-inset-top,0px)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
           {/* Zone 1: Single-line Brand Lockup */}
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-lg"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-lg"
           >
             <img
               src="/logo-thumb.webp"
@@ -95,9 +95,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
               width={32}
               height={32}
               decoding="async"
-              className="h-8 w-8 rounded-lg object-cover border border-[#2A2A32]"
+              className="h-7 w-7 sm:h-8 sm:w-8 rounded-lg object-cover border border-[#2A2A32] shrink-0"
             />
-            <span className="font-bold text-sm tracking-tight text-white">
+            <span className="font-bold text-xs sm:text-sm tracking-tight text-white truncate">
               INDEXA CAPITAL
             </span>
           </button>
@@ -142,7 +142,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </nav>
 
           {/* Zone 3: Language Switcher + Primary Action + Mobile Menu Trigger */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <LanguageSwitcher variant="labeled" compactOnMobile align="right" />
             <button
               type="button"
@@ -154,9 +154,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
             <button
               type="button"
               onClick={() => (firebaseUser ? onEnterApp() : handlePrimaryAuth('register'))}
-              className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-semibold px-3 sm:px-4 py-2 rounded-xl text-xs transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
+              className="bg-[#EAEAEA] hover:bg-white text-[#0A0A0B] font-semibold px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs transition inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
             >
-              <span>{firebaseUser ? 'Open Vault' : 'Get Started'}</span>
+              <span className="sm:hidden">{firebaseUser ? 'Vault' : 'Start'}</span>
+              <span className="hidden sm:inline">{firebaseUser ? 'Open Vault' : 'Get Started'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button
