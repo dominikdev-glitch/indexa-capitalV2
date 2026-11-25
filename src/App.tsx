@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ShieldAlert, LogOut } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
+import { TranslationProvider } from './context/TranslationContext.tsx';
 import { Navbar } from './components/Navbar.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { BottomNav } from './components/BottomNav.tsx';
@@ -817,9 +818,11 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-      <CelebrationToast />
-    </AuthProvider>
+    <TranslationProvider>
+      <AuthProvider>
+        <AppContent />
+        <CelebrationToast />
+      </AuthProvider>
+    </TranslationProvider>
   );
 }

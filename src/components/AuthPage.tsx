@@ -14,6 +14,7 @@ import {
 import { useAuth, formatFirebaseAuthError } from '../context/AuthContext.tsx';
 import { requestSignupEmailOtp } from '../services/emailNotifications.ts';
 import { HumanCheckField, HumanCheckValue } from './HumanCheckField.tsx';
+import { LanguageSwitcher } from './LanguageSwitcher.tsx';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import {
   extractReferralCodeFromUrl,
@@ -336,14 +337,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </button>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => onNavigatePage('landing')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D4D4D8] hover:text-white px-3 py-2 rounded-xl border border-[#242428] hover:border-[#3A3A42] bg-[#111114] transition whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Home</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <LanguageSwitcher variant="compact" align="right" />
+            <button
+              type="button"
+              onClick={() => onNavigatePage('landing')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D4D4D8] hover:text-white px-3 py-2 rounded-xl border border-[#242428] hover:border-[#3A3A42] bg-[#111114] transition whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Back to Home</span>
+              <span className="sm:hidden">Home</span>
+            </button>
+          </div>
         </div>
       </header>
 

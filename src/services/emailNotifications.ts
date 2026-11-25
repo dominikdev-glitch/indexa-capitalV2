@@ -1,22 +1,44 @@
 import { auth } from '../firebase/config.ts';
 
 const DEVICE_ID_STORAGE_KEY = 'indexa_device_id';
+let memoryDeviceId = '';
 
 export function getOrCreateDeviceId(): string {
   if (typeof window === 'undefined') return '';
   try {
-    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    const existing =
+      localStorage.getItem(DEVICE_ID_STORAGE_KEY) ||
+      sessionStorage.getItem(DEVICE_ID_STORAGE_KEY) ||
+      memoryDeviceId;
     if (existing && existing.length >= 16) {
+      memoryDeviceId = existing;
+      try {
+        localStorage.setItem(DEVICE_ID_STORAGE_KEY, existing);
+      } catch {
+        // Ignore storage quota / privacy restriction
+      }
       return existing;
     }
     const generated =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-    localStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+    memoryDeviceId = generated;
+    try {
+      localStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+    } catch {
+      try {
+        sessionStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+      } catch {
+        // Keep in-memory fallback
+      }
+    }
     return generated;
   } catch {
-    return '';
+    if (!memoryDeviceId) {
+      memoryDeviceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    }
+    return memoryDeviceId;
   }
 }
 

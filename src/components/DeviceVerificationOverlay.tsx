@@ -84,10 +84,10 @@ export const DeviceVerificationOverlay: React.FC<DeviceVerificationOverlayProps>
             </div>
             <div>
               <h1 className="text-lg font-bold text-white tracking-tight">
-                Verify New Device or IP
+                Verify New Device
               </h1>
               <p className="text-xs text-[#8E8E93] mt-0.5">
-                Security check for unrecognized sign-in
+                Security check for unrecognized device sign-in
               </p>
             </div>
           </div>

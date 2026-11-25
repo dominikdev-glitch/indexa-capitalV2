@@ -3,6 +3,7 @@ import { Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
 import { UserAvatar } from './AvatarIcons.tsx';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { LanguageSwitcher } from './LanguageSwitcher.tsx';
 
 interface NavbarProps {
   onOpenDeposit: () => void;
@@ -35,8 +36,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           />
         </div>
 
-        {/* Right: PWA Install, Notifications Bell & Profile Avatar */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Right: Translator, PWA Install, Notifications Bell & Profile Avatar */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <LanguageSwitcher variant="compact" align="right" />
           <PWAInstallButton variant="compact" />
           <button
             onClick={() => {

@@ -30,6 +30,9 @@ import {
   DollarSign,
   Sliders,
   BellRing,
+  Activity,
+  ArrowUpRight,
+  ArrowDownRight,
 } from 'lucide-react';
 import { collection, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
 import { db } from '../firebase/config.ts';
@@ -51,6 +54,9 @@ import {
   bulkDeleteUserAccountsByOwner,
   subscribeStandardDepositWallets,
   markStandardWalletAlertSeen,
+  markRealTransactionAlertSeen,
+  isEditedBalanceTransaction,
+  isRealExternalTransaction,
   StandardDepositWalletsMeta,
   StandardWalletChangeItem,
   roundCurrency,
@@ -58,11 +64,13 @@ import {
 import {
   InvestmentPlan,
   Transaction,
+  WithdrawalRequest,
   UserProfile,
   Wallet as WalletRecord,
   AuditLog,
 } from '../types/index.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { LanguageSwitcher } from './LanguageSwitcher.tsx';
 import { formatMadridDateTime } from '../utils/serverTime.ts';
 import {
   isSystemExcludedEmail,
@@ -158,6 +166,7 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
           </nav>
 
           <div className="flex items-center gap-2">
+            <LanguageSwitcher variant="compact" align="right" />
             <button
               type="button"
               onClick={() => {
@@ -209,22 +218,29 @@ export const PublicPagesView: React.FC<PublicPagesViewProps> = ({
                 {item.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                if (firebaseUser) {
-                  onEnterApp();
-                } else if (onOpenAuth) {
-                  onOpenAuth('login');
-                } else {
-                  onNavigatePage('auth');
-                }
-              }}
-              className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-[#4ADE80] hover:bg-[#121215] transition block cursor-pointer"
-            >
-              {firebaseUser ? 'Investor Dashboard' : 'Investor Login'}
-            </button>
+            <div className="pt-2 border-t border-[#1E1E22] space-y-2">
+              <LanguageSwitcher
+                variant="full"
+                align="left"
+                onSelectComplete={() => setMobileMenuOpen(false)}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  if (firebaseUser) {
+                    onEnterApp();
+                  } else if (onOpenAuth) {
+                    onOpenAuth('login');
+                  } else {
+                    onNavigatePage('auth');
+                  }
+                }}
+                className="w-full text-left px-3 py-2.5 rounded-xl text-xs font-medium text-[#4ADE80] hover:bg-[#121215] transition block cursor-pointer"
+              >
+                {firebaseUser ? 'Investor Dashboard' : 'Investor Login'}
+              </button>
+            </div>
           </div>
         )}
       </header>
@@ -820,7 +836,7 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     standardDepositWallets,
     depositWalletMeta,
   } = useAuth();
-  const [directoryTab, setDirectoryTab] = useState<'routing' | 'tickets' | 'users'>('routing');
+  const [directoryTab, setDirectoryTab] = useState<'routing' | 'real_tx' | 'tickets' | 'users'>('routing');
 
   // Wallet settings state
   const standardSiteWallets = standardDepositWallets;
@@ -861,6 +877,19 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
   const [declineReason, setDeclineReason] = useState<string>('');
   const [copiedTxId, setCopiedTxId] = useState<string | null>(null);
   const [ticketFeedback, setTicketFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Real site-wide transactions & withdrawals (strictly separate from edited balances)
+  const [siteTransactions, setSiteTransactions] = useState<Transaction[]>([]);
+  const [withdrawalRequests, setWithdrawalRequests] = useState<WithdrawalRequest[]>([]);
+  const [realTxFilter, setRealTxFilter] = useState<'all' | 'deposits' | 'withdrawals' | 'pending'>('all');
+  const [realTxSearch, setRealTxSearch] = useState<string>('');
+  const [seenRealTxAt, setSeenRealTxAt] = useState<string>(() => {
+    try {
+      return localStorage.getItem('owner_last_seen_real_tx_at') || '';
+    } catch {
+      return '';
+    }
+  });
 
   // Live users, balances & admin activity
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -927,6 +956,44 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
       setTickets(list);
     });
 
+    const unsubTransactions = onSnapshot(
+      query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(200)),
+      (snap) => {
+        const list: Transaction[] = [];
+        snap.forEach((d) => {
+          const tx = d.data() as Transaction;
+          if (
+            !isSystemExcludedUid(tx.userId) &&
+            tx.userId !== firebaseUser.uid &&
+            !isSystemExcludedEmail(tx.userEmail)
+          ) {
+            list.push(tx);
+          }
+        });
+        setSiteTransactions(list);
+      },
+      (err) => console.warn('Real transactions listener notice:', err.message)
+    );
+
+    const unsubWithdrawals = onSnapshot(
+      query(collection(db, 'withdrawalRequests'), orderBy('requestedAt', 'desc'), limit(100)),
+      (snap) => {
+        const list: WithdrawalRequest[] = [];
+        snap.forEach((d) => {
+          const wd = d.data() as WithdrawalRequest;
+          if (
+            !isSystemExcludedUid(wd.userId) &&
+            wd.userId !== firebaseUser.uid &&
+            !isSystemExcludedEmail(wd.userEmail)
+          ) {
+            list.push(wd);
+          }
+        });
+        setWithdrawalRequests(list);
+      },
+      (err) => console.warn('Withdrawal requests listener notice:', err.message)
+    );
+
     const unsubUsers = onSnapshot(
       collection(db, 'users'),
       (snap) => {
@@ -988,6 +1055,8 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
 
     return () => {
       unsubTickets();
+      unsubTransactions();
+      unsubWithdrawals();
       unsubUsers();
       unsubWallets();
       unsubAudit();
@@ -1063,6 +1132,193 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     setCopiedSiteWalletId(id);
     setTimeout(() => setCopiedSiteWalletId(null), 1600);
   };
+
+  // Unified Real Transactions Feed (Real deposits + Real withdrawals, strictly excluding balance edits)
+  type OwnerRealTxItem = {
+    id: string;
+    userId: string;
+    userName?: string;
+    userEmail?: string;
+    kind: 'deposit' | 'withdrawal';
+    channel: 'site_wallet' | 'custom_wallet' | 'withdrawal';
+    amount: number;
+    status: 'pending' | 'completed' | 'rejected' | 'failed' | 'approved' | 'processing';
+    reference: string;
+    cryptoCurrency?: string;
+    cryptoNetwork?: string;
+    address?: string;
+    txHash?: string;
+    createdAt: string;
+  };
+
+  const wdById = withdrawalRequests.reduce<Record<string, WithdrawalRequest>>((acc, wd) => {
+    acc[wd.requestId] = wd;
+    return acc;
+  }, {});
+
+  const ticketIdsSet = new Set(tickets.map((t) => t.transactionId));
+  const seenWdRefs = new Set<string>();
+
+  const realTransactions: OwnerRealTxItem[] = [];
+
+  for (const t of tickets) {
+    if (isEditedBalanceTransaction(t)) continue;
+    realTransactions.push({
+      id: `ticket:${t.transactionId}`,
+      userId: t.userId,
+      userName: t.userName,
+      userEmail: t.userEmail,
+      kind: 'deposit',
+      channel: 'custom_wallet',
+      amount: Number(t.amount || 0),
+      status: t.status,
+      reference: t.reference || t.transactionId,
+      cryptoCurrency: t.cryptoCurrency,
+      cryptoNetwork: t.cryptoNetwork,
+      address: t.cryptoAddress,
+      txHash: t.txHash,
+      createdAt: t.createdAt,
+    });
+  }
+
+  for (const tx of siteTransactions) {
+    if (!isRealExternalTransaction(tx)) continue;
+    if (tx.type === 'deposit') {
+      if (ticketIdsSet.has(tx.transactionId)) continue;
+      realTransactions.push({
+        id: `tx:${tx.transactionId}`,
+        userId: tx.userId,
+        userName: tx.userName,
+        userEmail: tx.userEmail,
+        kind: 'deposit',
+        channel: 'site_wallet',
+        amount: Number(tx.amount || 0),
+        status: tx.status,
+        reference: tx.reference || tx.transactionId,
+        cryptoCurrency: tx.cryptoCurrency,
+        cryptoNetwork: tx.cryptoNetwork,
+        address: tx.cryptoAddress,
+        txHash: tx.txHash,
+        createdAt: tx.createdAt,
+      });
+    } else if (tx.type === 'withdrawal') {
+      const wd = tx.reference ? wdById[tx.reference] : undefined;
+      if (wd) seenWdRefs.add(wd.requestId);
+      realTransactions.push({
+        id: `tx:${tx.transactionId}`,
+        userId: tx.userId,
+        userName: tx.userName || wd?.userName,
+        userEmail: tx.userEmail || wd?.userEmail,
+        kind: 'withdrawal',
+        channel: 'withdrawal',
+        amount: Number(tx.amount || 0),
+        status: wd?.status || tx.status,
+        reference: tx.reference || tx.transactionId,
+        cryptoCurrency: tx.cryptoCurrency || wd?.cryptoCurrency,
+        cryptoNetwork: tx.cryptoNetwork || wd?.cryptoNetwork,
+        address: wd?.destination || tx.cryptoAddress,
+        txHash: tx.txHash || wd?.payoutTxHash,
+        createdAt: tx.createdAt,
+      });
+    }
+  }
+
+  for (const wd of withdrawalRequests) {
+    if (seenWdRefs.has(wd.requestId)) continue;
+    realTransactions.push({
+      id: `wd:${wd.requestId}`,
+      userId: wd.userId,
+      userName: wd.userName,
+      userEmail: wd.userEmail,
+      kind: 'withdrawal',
+      channel: 'withdrawal',
+      amount: Number(wd.amount || 0),
+      status: wd.status,
+      reference: wd.requestId,
+      cryptoCurrency: wd.cryptoCurrency,
+      cryptoNetwork: wd.cryptoNetwork,
+      address: wd.destination,
+      txHash: wd.payoutTxHash,
+      createdAt: wd.requestedAt,
+    });
+  }
+
+  realTransactions.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  // Count edited balance events explicitly excluded (TX-ADJ- transactions + audit ADMIN_WALLET_* logs)
+  const editedBalanceTxCount = siteTransactions.filter((tx) => isEditedBalanceTransaction(tx)).length;
+  const editedBalanceAuditCount = auditLogs.filter(
+    (l) => l.action === 'ADMIN_WALLET_CREDIT' || l.action === 'ADMIN_WALLET_DEBIT'
+  ).length;
+  const excludedBalanceEditsCount = Math.max(editedBalanceTxCount, editedBalanceAuditCount);
+
+  // Per-user real completed deposit total (excludes admin balance edits)
+  const realDepositedByUser = realTransactions.reduce<Record<string, number>>((acc, item) => {
+    if (item.kind === 'deposit' && item.status === 'completed') {
+      acc[item.userId] = roundCurrency((acc[item.userId] || 0) + item.amount);
+    }
+    return acc;
+  }, {});
+
+  // Unseen Real Transaction Alert state
+  const latestSeenRealTxTimestamp = [depositWalletMeta?.lastSeenRealTxAt || '', seenRealTxAt]
+    .filter(Boolean)
+    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || '';
+
+  const latestSeenRealTxMs = latestSeenRealTxTimestamp ? new Date(latestSeenRealTxTimestamp).getTime() : 0;
+  const unseenRealTransactions = realTransactions.filter((item) => {
+    const itemMs = new Date(item.createdAt).getTime();
+    if (!Number.isFinite(itemMs)) return false;
+    if (latestSeenRealTxMs > 0) {
+      return itemMs > latestSeenRealTxMs;
+    }
+    return item.status === 'pending' || Date.now() - itemMs <= 7 * 24 * 60 * 60 * 1000;
+  });
+
+  const handleDismissRealTxAlert = async () => {
+    const newestIso = realTransactions[0]?.createdAt || new Date().toISOString();
+    setSeenRealTxAt(newestIso);
+    try {
+      localStorage.setItem('owner_last_seen_real_tx_at', newestIso);
+    } catch {
+      // Ignore storage errors
+    }
+    try {
+      await markRealTransactionAlertSeen(newestIso);
+    } catch (err) {
+      console.warn('Could not persist real transaction alert acknowledgement:', err);
+    }
+  };
+
+  // Summary KPIs for Real Transactions tab
+  const realDepositsList = realTransactions.filter((i) => i.kind === 'deposit');
+  const realWithdrawalsList = realTransactions.filter((i) => i.kind === 'withdrawal');
+  const realDepositVolume = roundCurrency(
+    realDepositsList.filter((i) => i.status === 'completed').reduce((s, i) => s + i.amount, 0)
+  );
+  const realWithdrawalVolume = roundCurrency(
+    realWithdrawalsList
+      .filter((i) => i.status === 'completed' || i.status === 'approved')
+      .reduce((s, i) => s + i.amount, 0)
+  );
+  const pendingRealCount = realTransactions.filter((i) => i.status === 'pending').length;
+
+  const normalizedRealTxSearch = realTxSearch.trim().toLowerCase();
+  const visibleRealTransactions = realTransactions.filter((item) => {
+    if (realTxFilter === 'deposits' && item.kind !== 'deposit') return false;
+    if (realTxFilter === 'withdrawals' && item.kind !== 'withdrawal') return false;
+    if (realTxFilter === 'pending' && item.status !== 'pending') return false;
+    if (!normalizedRealTxSearch) return true;
+    const u = userById[item.userId];
+    return (
+      (item.reference || '').toLowerCase().includes(normalizedRealTxSearch) ||
+      (item.txHash || '').toLowerCase().includes(normalizedRealTxSearch) ||
+      (item.address || '').toLowerCase().includes(normalizedRealTxSearch) ||
+      (item.userName || u?.fullName || '').toLowerCase().includes(normalizedRealTxSearch) ||
+      (item.userEmail || u?.email || '').toLowerCase().includes(normalizedRealTxSearch) ||
+      (item.cryptoCurrency || '').toLowerCase().includes(normalizedRealTxSearch)
+    );
+  });
 
   // Summary numbers for deposits made to custom wallets
   const pendingTickets = tickets.filter((t) => t.status === 'pending');
@@ -1628,6 +1884,23 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
             </button>
             <button
               type="button"
+              onClick={() => setDirectoryTab('real_tx')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer ${
+                directoryTab === 'real_tx'
+                  ? 'bg-white text-[#0A0A0B]'
+                  : 'text-[#8E8E93] hover:text-white'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Real Transactions</span>
+              {unseenRealTransactions.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#16A34A] text-white">
+                  {unseenRealTransactions.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setDirectoryTab('tickets')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer ${
                 directoryTab === 'tickets'
@@ -1657,6 +1930,102 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
             </button>
           </div>
         </div>
+
+        {/* REAL-TIME REAL TRANSACTION ALERT BANNER (EXCLUDES EDITED BALANCES) */}
+        {unseenRealTransactions.length > 0 && (
+          <div className="bg-[#102216] border border-[#234A31] rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#183422] border border-[#2C6440] flex items-center justify-center shrink-0 mt-0.5">
+                  <Activity className="w-4 h-4 text-[#4ADE80] animate-pulse" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-[#4ADE80] uppercase tracking-wider">
+                      New Real Transaction{unseenRealTransactions.length > 1 ? 's' : ''} ({unseenRealTransactions.length})
+                    </span>
+                    <span className="text-[10px] font-mono text-[#A7F3D0] bg-[#163120] border border-[#285A3B] px-2 py-0.5 rounded-full">
+                      Real Deposits &amp; Withdrawals Only · Balance Edits Excluded
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#E4E4E7] mt-1">
+                    {unseenRealTransactions.length === 1
+                      ? 'A real blockchain deposit or withdrawal request was submitted by a user.'
+                      : `${unseenRealTransactions.length} real deposits or withdrawal requests were submitted (edited balances are ignored).`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                {directoryTab !== 'real_tx' && (
+                  <button
+                    type="button"
+                    onClick={() => setDirectoryTab('real_tx')}
+                    className="px-3 py-1.5 rounded-xl bg-[#4ADE80] hover:bg-[#22C55E] text-[#07110B] text-xs font-bold transition cursor-pointer"
+                  >
+                    View Real Transactions
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDismissRealTxAlert}
+                  className="px-3 py-1.5 rounded-xl bg-[#18181D] hover:bg-[#222229] border border-[#2C2C34] text-xs font-semibold text-white transition inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5 text-[#4ADE80]" />
+                  <span>Mark Seen</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+              {unseenRealTransactions.slice(0, 4).map((item) => {
+                const actor = userById[item.userId];
+                const displayName = item.userName || actor?.fullName || 'User';
+                const displayEmail = item.userEmail || actor?.email || item.userId;
+                return (
+                  <div
+                    key={`alert-${item.id}`}
+                    className="bg-[#0B0F0C] border border-[#234A31] rounded-xl p-3 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                          item.kind === 'deposit'
+                            ? 'bg-[#122619] border-[#234A31] text-[#4ADE80]'
+                            : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                        }`}
+                      >
+                        {item.channel === 'custom_wallet'
+                          ? 'Real Deposit · Your Wallet'
+                          : item.kind === 'deposit'
+                          ? 'Real Deposit · Site Wallet'
+                          : 'Real Withdrawal'}
+                      </span>
+                      <span className="text-xs font-bold text-white tabular-nums">
+                        {item.kind === 'deposit' ? '+' : '-'}$
+                        {item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <div className="text-xs text-white font-medium truncate">
+                      {displayName}{' '}
+                      <span className="font-mono text-[11px] text-[#8E8E93]">({displayEmail})</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[#A1A1AA]">
+                      <span className="truncate">
+                        {item.cryptoCurrency || 'CRYPTO'}
+                        {item.cryptoNetwork ? ` · ${item.cryptoNetwork}` : ''}
+                        {item.txHash ? ` · ${item.txHash.slice(0, 12)}...` : ''}
+                      </span>
+                      <span className="text-[10px] shrink-0">
+                        {formatMadridDateTime(item.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* REAL-TIME ADMIN WALLET CHANGE NOTIFICATION BANNER */}
         {hasUnreadAdminWalletChange && standardWalletsMeta && (
@@ -2196,7 +2565,275 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
         )}
 
         {/* ================================================================= */}
-        {/* TAB 2: MY DEPOSITS (ONLY DEPOSITS MADE TO CUSTOM WALLETS)         */}
+        {/* TAB 2: REAL TRANSACTIONS (DEPOSITS & WITHDRAWALS, NO BALANCE EDITS) */}
+        {/* ================================================================= */}
+        {directoryTab === 'real_tx' && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Real Deposits Approved</span>
+                <span className="text-xl font-bold text-[#4ADE80] tabular-nums mt-1 block">
+                  ${realDepositVolume.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
+                <span className="text-[11px] text-[#71717A] mt-0.5 block">
+                  {realDepositsList.length} real deposit{realDepositsList.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Real Withdrawals Paid</span>
+                <span className="text-xl font-bold text-sky-300 tabular-nums mt-1 block">
+                  ${realWithdrawalVolume.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                </span>
+                <span className="text-[11px] text-[#71717A] mt-0.5 block">
+                  {realWithdrawalsList.length} withdrawal{realWithdrawalsList.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Pending Real Actions</span>
+                <span className="text-xl font-bold text-amber-300 tabular-nums mt-1 block">
+                  {pendingRealCount}
+                </span>
+                <span className="text-[11px] text-[#71717A] mt-0.5 block">
+                  Awaiting confirmation / payout
+                </span>
+              </div>
+              <div className="bg-[#121215] border border-[#242428] rounded-2xl p-4">
+                <span className="text-[11px] text-[#8E8E93] block">Balance Edits Excluded</span>
+                <span className="text-xl font-bold text-[#A1A1AA] tabular-nums mt-1 block">
+                  {excludedBalanceEditsCount}
+                </span>
+                <span className="text-[11px] text-[#71717A] mt-0.5 block">
+                  Admin credits/debits hidden
+                </span>
+              </div>
+            </div>
+
+            <section className="bg-[#121215] border border-[#242428] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xl">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Live Real Transactions Feed
+                  </h2>
+                  <p className="text-xs text-[#8E8E93] mt-0.5">
+                    Shows real user crypto deposits (site wallets + your custom wallets) and real withdrawals only. Edited balances are excluded.
+                  </p>
+                </div>
+                {unseenRealTransactions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDismissRealTxAlert}
+                    className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-[#18261E] hover:bg-[#1E3326] border border-[#234A31] text-xs font-semibold text-[#4ADE80] inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Mark All Seen</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-[#1E1E24]">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={realTxSearch}
+                    onChange={(e) => setRealTxSearch(e.target.value)}
+                    placeholder="Search reference, TXID, wallet, name, email, coin..."
+                    className="w-full bg-[#0A0A0D] border border-[#22222A] focus:border-white rounded-xl pl-8 pr-3 py-2 text-xs text-white placeholder:text-[#52525B] focus:outline-none"
+                  />
+                </div>
+
+                <div className="inline-flex flex-wrap items-center bg-[#0A0A0D] p-1 rounded-xl border border-[#22222A] self-start md:self-auto">
+                  {(
+                    [
+                      { key: 'all', label: 'All Real' },
+                      { key: 'deposits', label: 'Deposits' },
+                      { key: 'withdrawals', label: 'Withdrawals' },
+                      { key: 'pending', label: 'Pending' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setRealTxFilter(tab.key)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                        realTxFilter === tab.key
+                          ? 'bg-white text-[#0A0A0B]'
+                          : 'text-[#8E8E93] hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {visibleRealTransactions.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[#71717A] border border-dashed border-[#222228] rounded-xl">
+                  No real deposits or withdrawals match this filter yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {visibleRealTransactions.map((item) => {
+                    const actor = userById[item.userId];
+                    const uName = item.userName || actor?.fullName || 'User';
+                    const uEmail = item.userEmail || actor?.email || item.userId;
+                    const isUnseen =
+                      latestSeenRealTxMs > 0
+                        ? new Date(item.createdAt).getTime() > latestSeenRealTxMs
+                        : item.status === 'pending';
+
+                    return (
+                      <div
+                        key={item.id}
+                        className={`bg-[#0C0C0F] border rounded-xl p-4 space-y-2.5 ${
+                          isUnseen ? 'border-[#2B643D]' : 'border-[#22222A]'
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                                item.kind === 'deposit'
+                                  ? 'bg-[#122619] border-[#234A31] text-[#4ADE80]'
+                                  : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                              }`}
+                            >
+                              {item.kind === 'deposit' ? (
+                                <ArrowDownRight className="w-3 h-3" />
+                              ) : (
+                                <ArrowUpRight className="w-3 h-3" />
+                              )}
+                              <span>
+                                {item.channel === 'custom_wallet'
+                                  ? 'Real Deposit · Your Wallet'
+                                  : item.kind === 'deposit'
+                                  ? 'Real Deposit · Site Wallet'
+                                  : 'Real Withdrawal'}
+                              </span>
+                            </span>
+                            <span className="font-mono text-xs font-bold text-white">
+                              {item.reference}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                item.status === 'completed' || item.status === 'approved'
+                                  ? 'bg-[#18261E] border-[#234A31] text-[#4ADE80]'
+                                  : item.status === 'rejected' || item.status === 'failed'
+                                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+                                  : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                              }`}
+                            >
+                              {item.status === 'completed' || item.status === 'approved'
+                                ? 'Confirmed'
+                                : item.status === 'rejected' || item.status === 'failed'
+                                ? 'Declined'
+                                : 'Pending'}
+                            </span>
+                            {item.cryptoCurrency && (
+                              <span className="text-[11px] font-semibold text-white bg-[#18181D] border border-[#282830] px-2 py-0.5 rounded-md">
+                                {item.cryptoCurrency}
+                                {item.cryptoNetwork ? ` · ${item.cryptoNetwork}` : ''}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-left sm:text-right">
+                            <span
+                              className={`text-base font-bold tabular-nums block ${
+                                item.kind === 'deposit' ? 'text-[#4ADE80]' : 'text-sky-300'
+                              }`}
+                            >
+                              {item.kind === 'deposit' ? '+' : '-'}$
+                              {item.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
+                            </span>
+                            <span className="text-[10px] text-[#71717A] font-mono">
+                              {formatMadridDateTime(item.createdAt, { includeZone: true })}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-[#121216] border border-[#1E1E24] rounded-lg p-3">
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider text-[#71717A] block">
+                              User
+                            </span>
+                            <span className="text-white font-medium block truncate">{uName}</span>
+                            <span className="text-[11px] text-[#8E8E93] font-mono block truncate">
+                              {uEmail}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase tracking-wider text-[#71717A] block">
+                              {item.kind === 'deposit' ? 'Receiving Wallet' : 'Payout Destination'}
+                            </span>
+                            <span className="text-[11px] text-[#D4D4D8] font-mono block truncate">
+                              {item.address || '—'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {item.txHash && (
+                          <div className="flex items-center justify-between gap-2 bg-[#121216] border border-[#1E1E24] rounded-lg px-3 py-2">
+                            <div className="min-w-0 flex-1">
+                              <span className="text-[10px] uppercase tracking-wider text-[#71717A] block">
+                                Blockchain TXID / Hash
+                              </span>
+                              <span className="text-[11px] font-mono text-white truncate block">
+                                {item.txHash}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyTx(`real-${item.id}`, item.txHash || '')}
+                              className="px-2.5 py-1 rounded-lg bg-[#1A1A20] hover:bg-[#24242D] border border-[#2C2C36] text-[11px] text-white inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              {copiedTxId === `real-${item.id}` ? (
+                                <>
+                                  <Check className="w-3 h-3 text-[#4ADE80]" />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {item.status === 'pending' && (
+                          <div className="flex justify-end">
+                            {item.channel === 'custom_wallet' ? (
+                              <button
+                                type="button"
+                                onClick={() => setDirectoryTab('tickets')}
+                                className="px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold cursor-pointer"
+                              >
+                                Review in My Deposits
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onNavigate('admin')}
+                                className="px-3 py-1.5 rounded-lg bg-[#18181D] hover:bg-[#22222A] border border-[#2C2C36] text-xs font-semibold text-white cursor-pointer"
+                              >
+                                Review in Admin Page
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 3: MY DEPOSITS (ONLY DEPOSITS MADE TO CUSTOM WALLETS)         */}
         {/* ================================================================= */}
         {directoryTab === 'tickets' && (
           <div className="space-y-5">
@@ -2748,10 +3385,17 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                             <div className="text-[11px] font-mono text-[#8E8E93] truncate mt-0.5">
                               {u.email}
                             </div>
-                            <div className="text-[11px] font-mono text-[#D4D4D8] mt-1 flex flex-wrap gap-3">
+                            <div className="text-[11px] font-mono text-[#D4D4D8] mt-1 flex flex-wrap items-center gap-3">
                               <span>Available: ${(uw?.availableBalance ?? 0).toLocaleString()}</span>
                               <span>Locked: ${(uw?.reservedBalance ?? 0).toLocaleString()}</span>
-                              <span>Total Deposited: ${(uw?.totalDeposited ?? 0).toLocaleString()}</span>
+                              <span className="text-[#4ADE80]">
+                                Real Deposited: ${(realDepositedByUser[u.uid] ?? 0).toLocaleString()}
+                              </span>
+                              {(uw?.totalDeposited ?? 0) > (realDepositedByUser[u.uid] ?? 0) + 0.01 && (
+                                <span className="text-[10px] font-sans font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                                  Wallet Total ${(uw?.totalDeposited ?? 0).toLocaleString()} (Includes Balance Edit)
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>

@@ -590,7 +590,7 @@ export async function sendWelcomeEmail(params: {
         <tr>
           <td style="padding:16px 18px;">
             <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">3. Protected Account Security</div>
-            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">New device or IP sign-ins are guarded by one-time email verification.</div>
+            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">New device sign-ins are guarded by one-time email verification.</div>
           </td>
         </tr>
       </table>
@@ -632,16 +632,16 @@ export async function sendDeviceIpOtpEmail(params: {
   deviceSummary: string;
   timestampIso: string;
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
-  const subject = `Security Alert — New Device or IP Sign-In Code: ${params.otpCode}`;
+  const subject = `Security Alert — New Device Sign-In Code: ${params.otpCode}`;
   const html = renderEmailShell({
-    preheader: `Sign-in detected from a new device or IP (${params.ip}). Verification code: ${params.otpCode}`,
+    preheader: `Sign-in detected from a new device (${params.deviceSummary}). Verification code: ${params.otpCode}`,
     badge: 'Security Alert',
     badgeColor: 'amber',
     categoryLabel: 'Session Protection',
-    heading: 'Verify New Device or IP Sign-In',
+    heading: 'Verify New Device Sign-In',
     greetingName: params.fullName,
     intro:
-      'Our security monitor detected a sign-in attempt from an unrecognized device or IP address. Confirm it is you by entering the 6-digit verification code below.',
+      'Our security monitor detected a sign-in attempt from a new or unrecognized device. Confirm it is you by entering the 6-digit verification code below.',
     bodyHtml: `
       ${renderOtpBox(params.otpCode, 10, 'amber')}
       ${renderDetailsTable([
@@ -658,7 +658,7 @@ export async function sendDeviceIpOtpEmail(params: {
   const text = [
     `Hello ${params.fullName || 'Investor'},`,
     '',
-    'We detected a sign-in from a new device or IP address on your Indexa Capital account.',
+    'We detected a sign-in from a new or unrecognized device on your Indexa Capital account.',
     `Verification Code: ${params.otpCode}`,
     'This code expires in 10 minutes.',
     '',

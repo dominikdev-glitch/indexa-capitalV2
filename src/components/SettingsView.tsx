@@ -23,6 +23,7 @@ import {
 } from '../utils/pinLock.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
+import { LanguageSwitcher } from './LanguageSwitcher.tsx';
 
 export const SettingsView: React.FC = () => {
   const { firebaseUser, userProfile, updatePinConfig, updateSecurityPreferences, sendPasswordReset } = useAuth();
@@ -445,6 +446,16 @@ export const SettingsView: React.FC = () => {
               Your account stays signed in on this phone or computer even after closing the app, until you tap Sign Out.
             </p>
             <PWAInstallButton variant="full" />
+          </div>
+
+          <div className="p-3 rounded-xl bg-[#101012] border border-[#242428] space-y-1.5">
+            <label className="text-xs font-bold text-white block">
+              Display Language (Translator)
+            </label>
+            <p className="text-[10px] text-[#8E8E93]">
+              Translate the entire platform into your preferred language
+            </p>
+            <LanguageSwitcher variant="full" align="left" />
           </div>
 
           <div className="p-3 rounded-xl bg-[#101012] border border-[#242428] space-y-1.5">

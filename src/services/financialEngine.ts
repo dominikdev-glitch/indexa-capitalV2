@@ -3218,6 +3218,37 @@ export interface DepositWalletConfigMeta {
   targetUserIds?: string[];
   updatedAt?: string;
   lastSeenStandardWalletAt?: string;
+  lastSeenRealTxAt?: string;
+}
+
+export function isEditedBalanceTransaction(
+  tx: Pick<Transaction, 'transactionId' | 'reference' | 'description' | 'type'>
+): boolean {
+  const txId = (tx.transactionId || '').trim();
+  const ref = (tx.reference || '').trim();
+  const desc = (tx.description || '').trim();
+  if (txId.startsWith('TX-ADJ-') || ref.startsWith('ADM-')) return true;
+  if (/^(Treasury Credit|Balance Adjustment):/i.test(desc)) return true;
+  if (tx.type === 'fee') return true;
+  return false;
+}
+
+export function isRealExternalTransaction(
+  tx: Pick<
+    Transaction,
+    'transactionId' | 'reference' | 'description' | 'type' | 'txHash' | 'cryptoCurrency'
+  >
+): boolean {
+  if (isEditedBalanceTransaction(tx)) return false;
+  if (tx.type === 'withdrawal') return true;
+  if (tx.type === 'deposit') {
+    return Boolean(
+      (tx.txHash && tx.txHash.trim().length > 0) ||
+        (tx.cryptoCurrency && tx.cryptoCurrency.trim().length > 0) ||
+        (tx.reference && tx.reference.startsWith('IDX-DEP-'))
+    );
+  }
+  return false;
 }
 
 export function resolveDepositWalletsFromMeta(
@@ -3336,6 +3367,8 @@ export function subscribeDepositWallets(
           typeof data.lastSeenStandardWalletAt === 'string'
             ? data.lastSeenStandardWalletAt
             : undefined,
+        lastSeenRealTxAt:
+          typeof data.lastSeenRealTxAt === 'string' ? data.lastSeenRealTxAt : undefined,
       };
       onUpdate(resolveDepositWalletsFromMeta(meta), meta);
     },
@@ -3426,6 +3459,20 @@ export async function markStandardWalletAlertSeen(updatedAt: string): Promise<vo
       doc(db, 'platformSettings', 'depositWallets'),
       {
         lastSeenStandardWalletAt: updatedAt,
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platformSettings/depositWallets');
+  }
+}
+
+export async function markRealTransactionAlertSeen(latestTxAt: string): Promise<void> {
+  try {
+    await setDoc(
+      doc(db, 'platformSettings', 'depositWallets'),
+      {
+        lastSeenRealTxAt: latestTxAt,
       },
       { merge: true }
     );

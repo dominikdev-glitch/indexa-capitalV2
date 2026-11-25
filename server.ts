@@ -356,6 +356,7 @@ const CHALLENGE_SECRET = crypto
     process.env.AUTH_CHALLENGE_SECRET ||
       process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
       process.env.FIREBASE_ADMIN_JSON ||
+      envServiceAccount?.private_key ||
       crypto.randomBytes(32).toString('hex')
   )
   .digest();
@@ -519,6 +520,14 @@ function hashNetworkIdentifier(value: string): string {
     .update(value)
     .digest('hex')
     .slice(0, 24);
+}
+
+function hashDeviceIdentifier(deviceId: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${firebaseConfig.projectId}:device-v2:${deviceId}`)
+    .digest('hex')
+    .slice(0, 32);
 }
 
 function hashOtpCode(nonce: string, code: string): string {
@@ -893,7 +902,7 @@ async function createServer() {
         target: email,
         otpHash: hashOtpCode(nonce, otpCode),
         ipHash: hashNetworkIdentifier(ip),
-        deviceHash: deviceId ? hashNetworkIdentifier(deviceId) : '',
+        deviceHash: deviceId ? hashDeviceIdentifier(deviceId) : '',
         issuedAt: now,
         expiresAt: now + OTP_EXPIRY_MS,
       });
@@ -1065,7 +1074,7 @@ async function createServer() {
       }
 
       const ipHash = hashNetworkIdentifier(ip);
-      const deviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
+      const deviceHash = deviceId ? hashDeviceIdentifier(deviceId) : '';
 
       if (!envServiceAccount) {
         dailyCreations.push(now);
@@ -1157,7 +1166,9 @@ async function createServer() {
       const ip = getClientIp(req);
       const ipHash = hashNetworkIdentifier(ip);
       const deviceId = typeof body.deviceId === 'string' ? body.deviceId.trim() : '';
-      const deviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
+      const stableDeviceHash = deviceId ? hashDeviceIdentifier(deviceId) : '';
+      const legacyDeviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
+      const deviceHash = stableDeviceHash || legacyDeviceHash;
       const deviceSummary = summarizeUserAgent(req.headers['user-agent']);
 
       const secRef = adminDb.collection('userSecurityState').doc(uid);
@@ -1182,20 +1193,22 @@ async function createServer() {
       const trustedDeviceIds = Array.isArray(secData.trustedDeviceIds) ? secData.trustedDeviceIds : [];
 
       const ipKnown = trustedIps.includes(ipHash);
+      const matchedStableDevice = Boolean(stableDeviceHash && trustedDeviceIds.includes(stableDeviceHash));
+      const matchedLegacyDevice = Boolean(legacyDeviceHash && trustedDeviceIds.includes(legacyDeviceHash));
       const deviceKnown = deviceHash
-        ? trustedDeviceIds.includes(deviceHash) || (trustedDeviceIds.length === 0 && ipKnown)
+        ? matchedStableDevice || matchedLegacyDevice || (trustedDeviceIds.length === 0 && ipKnown)
         : ipKnown;
 
-      if (ipKnown && deviceKnown) {
-        if (deviceHash && !trustedDeviceIds.includes(deviceHash)) {
-          await recordTrustedDeviceAndIp({ uid, email, ipHash, deviceHash });
+      if (deviceKnown) {
+        if ((stableDeviceHash && !matchedStableDevice) || (ipHash && !ipKnown)) {
+          void recordTrustedDeviceAndIp({ uid, email, ipHash, deviceHash });
         }
         res.json({ requiresOtp: false, trusted: true });
         return;
       }
 
       const now = Date.now();
-      const sessionKey = `${uid}:${ipHash}:${deviceHash}`;
+      const sessionKey = `${uid}:${deviceHash || ipHash}`;
       const cached = recentDeviceOtpBySession.get(sessionKey);
       const wantsResend = Boolean(body.resend);
 
@@ -1336,8 +1349,14 @@ async function createServer() {
         return;
       }
 
-      const currentDeviceHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
-      if (otpPayload.deviceHash && currentDeviceHash && otpPayload.deviceHash !== currentDeviceHash) {
+      const currentStableHash = deviceId ? hashDeviceIdentifier(deviceId) : '';
+      const currentLegacyHash = deviceId ? hashNetworkIdentifier(deviceId) : '';
+      if (
+        otpPayload.deviceHash &&
+        currentStableHash &&
+        otpPayload.deviceHash !== currentStableHash &&
+        otpPayload.deviceHash !== currentLegacyHash
+      ) {
         res.status(400).json({ error: 'Device mismatch. Please request a fresh verification code.' });
         return;
       }
@@ -1361,9 +1380,9 @@ async function createServer() {
       otpAttemptsByNonce.delete(otpPayload.nonce);
 
       const ipHash = hashNetworkIdentifier(getClientIp(req));
-      const deviceHash = currentDeviceHash || otpPayload.deviceHash;
-      recentDeviceOtpBySession.delete(`${uid}:${otpPayload.ipHash}:${otpPayload.deviceHash}`);
-      recentDeviceOtpBySession.delete(`${uid}:${ipHash}:${deviceHash}`);
+      const deviceHash = currentStableHash || otpPayload.deviceHash;
+      recentDeviceOtpBySession.delete(`${uid}:${otpPayload.deviceHash || otpPayload.ipHash}`);
+      recentDeviceOtpBySession.delete(`${uid}:${deviceHash || ipHash}`);
 
       await recordTrustedDeviceAndIp({
         uid,
