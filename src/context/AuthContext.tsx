@@ -68,6 +68,7 @@ import {
   checkDeviceIpSession,
   verifyDeviceIpOtp,
   triggerWelcomeEmailBestEffort,
+  clearAdminLoginAlertSession,
 } from '../services/emailNotifications.ts';
 
 export interface DeviceVerificationState {
@@ -879,6 +880,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const uid = firebaseUser?.uid;
     if (uid) {
       setDeviceLockFlag(uid, false);
+      clearAdminLoginAlertSession(uid);
     }
     try {
       localStorage.removeItem('indexa_persistent_uid');

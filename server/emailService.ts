@@ -118,6 +118,25 @@ export function getSupportEmail(): string {
   return 'support@indexacapitaltrades.com';
 }
 
+export function getAdminAlertEmail(): string {
+  const candidates = [process.env.ADMIN_ALERT_EMAIL, process.env.SUPPORT_EMAIL];
+  for (const candidate of candidates) {
+    const raw = (candidate || '').trim();
+    if (raw && raw.includes('@') && !raw.includes('MY_')) {
+      return raw;
+    }
+  }
+  return 'support@indexacapitaltrades.com';
+}
+
+export function getOwnerDepositAlertEmail(): string {
+  const raw = (process.env.OWNER_DEPOSIT_ALERT_EMAIL || '').trim();
+  if (raw && raw.includes('@') && !raw.includes('MY_')) {
+    return raw;
+  }
+  return 'deejokaa@gmail.com';
+}
+
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -565,38 +584,41 @@ export async function sendWelcomeEmail(params: {
   const appUrl = getPublicAppUrl();
   const subject = 'Welcome to Indexa Capital — Thanks for Joining';
   const html = renderEmailShell({
-    preheader: 'Welcome to Indexa Capital. Your account is active and ready for funding.',
+    preheader:
+      'Welcome to Indexa Capital. Fund from $50 and earn 5% daily returns across 10, 20, 30, or 40-day contracts.',
     badge: 'Account Active',
     badgeColor: 'green',
     categoryLabel: 'Welcome Onboarding',
     heading: 'Thanks for Joining Indexa Capital',
     greetingName: params.fullName,
     intro:
-      'Your Indexa Capital investor account is now verified and active. Thank you for entrusting us with your digital asset allocations and structured daily yield mandates.',
+      'Your Indexa Capital investor account is now verified and active. Fund your custody balance starting from $50 and allocate into structured 10, 20, 30, or 40-day contracts earning 5% daily returns with automated 24-hour settlement.',
     bodyHtml: `
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#0A0A0D" style="background-color:#0A0A0D;border:1px solid #22222A;border-radius:14px;margin:0 0 18px 0;">
         <tr>
           <td style="padding:16px 18px;border-bottom:1px solid #1C1C23;">
-            <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">1. Fund Your Portfolio</div>
-            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">Deposit USDT, USDC, BTC, ETH, or SOL directly to your treasury custody rail.</div>
+            <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">1. Fund Your Portfolio ($50 Minimum)</div>
+            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">Deposit BTC, USDT (TRC20/ERC20), ETH, SOL, TRX, or DOGE directly through your verified treasury custody rail.</div>
           </td>
         </tr>
         <tr>
           <td style="padding:16px 18px;border-bottom:1px solid #1C1C23;">
-            <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">2. Allocate Yield Mandates</div>
-            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">Activate structured plans across 30, 60, and 90-day horizons with daily accrual.</div>
+            <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">2. Allocate 5% Daily Fixed-Term Plans</div>
+            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">Choose LITE (10 days), STANDARD (20 days), PRO (30 days), or VIP (40 days) contracts paying 5% daily returns every 24 hours.</div>
           </td>
         </tr>
         <tr>
           <td style="padding:16px 18px;">
-            <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">3. Protected Account Security</div>
-            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">New device sign-ins are guarded by one-time email verification.</div>
+            <div style="font-size:12px;font-weight:700;color:#FFFFFF;margin-bottom:3px;">3. Zero-Surcharge Payouts &amp; Account Security</div>
+            <div style="font-size:12px;line-height:1.5;color:#8E8E98;">Request withdrawals anytime with zero platform surcharges while new device sign-ins stay protected by one-time email verification.</div>
           </td>
         </tr>
       </table>
       ${renderDetailsTable([
         { label: 'Account Holder', value: params.fullName || 'Investor' },
         { label: 'Registered Email', value: params.to },
+        { label: 'Daily Return Rate', value: '5.00% Daily (24h Cycles)' },
+        { label: 'Contract Durations', value: '10, 20, 30, or 40 Days' },
         { label: 'Account Standing', value: 'Verified & Active' },
       ])}
     `,
@@ -614,6 +636,10 @@ export async function sendWelcomeEmail(params: {
     '',
     'Thanks for joining Indexa Capital!',
     'Your account is now verified and active.',
+    '',
+    '1. Deposit BTC, USDT (TRC20/ERC20), ETH, SOL, TRX, or DOGE starting from $50.',
+    '2. Allocate into LITE (10d), STANDARD (20d), PRO (30d), or VIP (40d) plans earning 5% daily returns.',
+    '3. Withdraw anytime with zero platform withdrawal surcharges.',
     '',
     `Registered Email: ${params.to}`,
     `Dashboard: ${appUrl}`,
@@ -1001,3 +1027,367 @@ export async function sendWithdrawalRejectedEmail(params: {
 
   return sendTransactionalEmail({ to: params.to, subject, html, text });
 }
+
+export async function sendAdminNewSignupEmail(params: {
+  fullName: string;
+  email: string;
+  uid: string;
+  ip: string;
+  authMethod: string;
+}): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  const adminTo = getAdminAlertEmail();
+  const appUrl = getPublicAppUrl();
+  const timestampIso = new Date().toISOString();
+  const safeName = params.fullName || params.email.split('@')[0] || 'Investor';
+  const subject = `Indexa Capital New Signup — ${safeName}`;
+  const preheader = `New User Signup Name: ${safeName} Email: ${params.email} IP: ${params.ip}`;
+
+  const html = renderEmailShell({
+    preheader,
+    badge: 'New Signup',
+    badgeColor: 'green',
+    categoryLabel: 'Admin Operational Alert',
+    heading: 'New User Signup',
+    greetingName: 'Indexa Capital Admin Desk',
+    intro: `New User Signup: ${safeName} (${params.email}) registered via ${params.authMethod} from IP ${params.ip}.`,
+    bodyHtml: renderDetailsTable([
+      { label: 'Full Name', value: safeName },
+      { label: 'Email', value: params.email },
+      { label: 'User ID', value: params.uid || 'Pending', mono: true },
+      { label: 'Method', value: params.authMethod },
+      { label: 'Client IP', value: params.ip || 'unknown', mono: true },
+      { label: 'Timestamp (UTC)', value: timestampIso.replace('T', ' ').slice(0, 19) + ' UTC', mono: true },
+    ]),
+    cta: {
+      label: 'Open Admin Console',
+      href: `${appUrl}/admin/users`,
+      tone: 'light',
+    },
+    footerNote: 'Automated administrative notification sent to Indexa Capital Desk.',
+  });
+
+  const text = [
+    `New User Signup Name: ${safeName}`,
+    `Email: ${params.email}`,
+    `User ID: ${params.uid || 'Pending'}`,
+    `Method: ${params.authMethod}`,
+    `IP: ${params.ip}`,
+    `Time: ${timestampIso}`,
+  ].join('\n');
+
+  return sendTransactionalEmail({ to: adminTo, subject, html, text });
+}
+
+export async function sendAdminLoginAlertEmail(params: {
+  adminName: string;
+  adminEmail: string;
+  uid: string;
+  ip: string;
+  deviceSummary: string;
+  roleLabel: string;
+}): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  const adminTo = getAdminAlertEmail();
+  const appUrl = getPublicAppUrl();
+  const timestampIso = new Date().toISOString();
+  const subject = `Admin logged — ${params.adminName || params.adminEmail}`;
+  const preheader = `Admin entered to admin area ip=${params.ip} (${params.adminEmail})`;
+
+  const html = renderEmailShell({
+    preheader,
+    badge: 'Admin Access',
+    badgeColor: 'amber',
+    categoryLabel: 'Admin Security Log',
+    heading: 'Admin Logged',
+    greetingName: 'Indexa Capital Admin Desk',
+    intro: `Admin entered to admin area ip=${params.ip} (${params.adminEmail}).`,
+    bodyHtml: renderDetailsTable([
+      { label: 'Administrator', value: params.adminName || params.adminEmail },
+      { label: 'Admin Email', value: params.adminEmail },
+      { label: 'Access Role', value: params.roleLabel },
+      { label: 'IP Address', value: params.ip || 'unknown', mono: true },
+      { label: 'Device / Browser', value: params.deviceSummary || 'Web Browser' },
+      { label: 'Admin UID', value: params.uid, mono: true },
+      { label: 'Timestamp (UTC)', value: timestampIso.replace('T', ' ').slice(0, 19) + ' UTC', mono: true },
+    ]),
+    cta: {
+      label: 'Inspect Admin Console',
+      href: `${appUrl}/admin/overview`,
+      tone: 'light',
+    },
+    footerNote: 'Automated administrative access notification sent to Indexa Capital Desk.',
+  });
+
+  const text = [
+    `Admin entered to admin area ip=${params.ip}`,
+    `Admin: ${params.adminName || params.adminEmail} (${params.adminEmail})`,
+    `Role: ${params.roleLabel}`,
+    `Device: ${params.deviceSummary}`,
+    `Time: ${timestampIso}`,
+  ].join('\n');
+
+  return sendTransactionalEmail({ to: adminTo, subject, html, text });
+}
+
+export async function sendAdminDepositAlertEmail(params: {
+  status: 'submitted' | 'approved' | 'declined';
+  fullName: string;
+  email: string;
+  userId: string;
+  amountUsd: number;
+  cryptoCurrency: string;
+  cryptoNetwork: string;
+  walletAddress?: string;
+  txHash?: string;
+  reference: string;
+  reason?: string;
+  ip?: string;
+  isOwnerWallet?: boolean;
+  to?: string;
+}): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  const isOwner = Boolean(params.isOwnerWallet);
+  const targetEmail = (params.to || (isOwner ? getOwnerDepositAlertEmail() : getAdminAlertEmail())).trim();
+  if (isOwner && targetEmail.toLowerCase() === getAdminAlertEmail().trim().toLowerCase()) {
+    return { sent: false, error: 'OWNER_DEPOSIT_ADMIN_SUPPRESSED' };
+  }
+
+  const appUrl = getPublicAppUrl();
+  const safeName = params.fullName || params.email.split('@')[0] || 'Investor';
+  const amountFormatted = formatUsd(params.amountUsd);
+  const walletLabel = isOwner ? 'Owner-Wallet' : 'Standard-Wallet';
+  const titleWalletLabel = isOwner ? 'Owner Wallet' : 'Standard';
+
+  const isSubmitted = params.status === 'submitted';
+  const isApproved = params.status === 'approved';
+  const badge = isSubmitted
+    ? isOwner
+      ? 'Owner Deposit'
+      : 'Deposit Request'
+    : isApproved
+      ? 'Deposit Credited'
+      : 'Deposit Declined';
+  const badgeColor: AccentTone = isSubmitted ? 'gold' : isApproved ? 'green' : 'rose';
+  const subject = isSubmitted
+    ? `New ${titleWalletLabel} Deposit Request (${params.reference}) — ${amountFormatted}`
+    : isApproved
+      ? `${titleWalletLabel} Deposit Credited (${params.reference}) — ${amountFormatted}`
+      : `${titleWalletLabel} Deposit Declined (${params.reference}) — ${amountFormatted}`;
+
+  const summaryLine = isSubmitted
+    ? `User ${safeName} (${params.email}) submitted a ${walletLabel.toLowerCase()} deposit of ${amountFormatted} via ${params.cryptoCurrency} (${params.cryptoNetwork})${params.ip ? ` from IP ${params.ip}` : ''}.`
+    : isApproved
+      ? `${walletLabel} deposit (${params.reference}) of ${amountFormatted} for ${safeName} (${params.email}) was approved and credited.`
+      : `${walletLabel} deposit (${params.reference}) of ${amountFormatted} for ${safeName} (${params.email}) was declined. Reason: ${params.reason || 'n/a'}.`;
+
+  const html = renderEmailShell({
+    preheader: summaryLine,
+    badge,
+    badgeColor,
+    categoryLabel: isOwner ? 'Owner Treasury Alert' : 'Admin Treasury Alert',
+    heading: isSubmitted
+      ? `${titleWalletLabel} Deposit Proof Submitted`
+      : isApproved
+        ? `${titleWalletLabel} Deposit Credited`
+        : `${titleWalletLabel} Deposit Declined`,
+    greetingName: isOwner ? 'Indexa Capital Owner Desk' : 'Indexa Capital Admin Desk',
+    intro: summaryLine,
+    bodyHtml: `
+      ${renderAmountSummaryCard({
+        label: isSubmitted ? 'Submitted Amount' : isApproved ? 'Credited Amount' : 'Declined Amount',
+        amountUsd: params.amountUsd,
+        subtitle: `${params.cryptoCurrency} · ${params.cryptoNetwork}`,
+        tone: badgeColor,
+      })}
+      ${renderDetailsTable([
+        { label: 'Investor', value: safeName },
+        { label: 'Investor Email', value: params.email },
+        { label: 'Reference ID', value: params.reference, mono: true },
+        { label: 'Asset / Network', value: `${params.cryptoCurrency} (${params.cryptoNetwork})` },
+        {
+          label: isOwner ? 'Owner Wallet' : 'Custody Wallet',
+          value: params.walletAddress || (isOwner ? 'Owner Route Wallet' : 'Standard Treasury Wallet'),
+          mono: true,
+        },
+        { label: 'TXID / Hash', value: params.txHash || 'n/a', mono: true },
+        ...(params.ip ? [{ label: 'Client IP', value: params.ip, mono: true }] : []),
+        ...(params.reason ? [{ label: 'Reason', value: params.reason }] : []),
+        { label: 'Status', value: isSubmitted ? 'Pending Review' : isApproved ? 'Completed' : 'Declined' },
+      ])}
+    `,
+    cta: {
+      label: isOwner ? 'Open Owner Portal' : 'Manage Deposits',
+      href: isOwner ? `${appUrl}/xyz` : `${appUrl}/admin/deposits`,
+      tone: isApproved ? 'emerald' : 'light',
+    },
+    footerNote: isOwner
+      ? 'Private owner notification routed exclusively for owner-wallet deposit activity.'
+      : 'Automated administrative notification sent for standard custody wallet activity.',
+  });
+
+  const text = [
+    summaryLine,
+    `Reference: ${params.reference}`,
+    `Wallet: ${params.walletAddress || (isOwner ? 'Owner Route Wallet' : 'Standard Treasury Wallet')}`,
+    `TXID: ${params.txHash || 'n/a'}`,
+    params.ip ? `IP: ${params.ip}` : '',
+    params.reason ? `Reason: ${params.reason}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return sendTransactionalEmail({ to: targetEmail, subject, html, text });
+}
+
+export async function sendAdminWithdrawalAlertEmail(params: {
+  status: 'requested' | 'approved' | 'rejected';
+  fullName: string;
+  email: string;
+  userId: string;
+  amountUsd: number;
+  cryptoCurrency: string;
+  cryptoNetwork: string;
+  destination: string;
+  requestId: string;
+  payoutTxHash?: string;
+  reason?: string;
+  ip?: string;
+}): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  const adminTo = getAdminAlertEmail();
+  const appUrl = getPublicAppUrl();
+  const safeName = params.fullName || params.email.split('@')[0] || 'Investor';
+  const amountFormatted = formatUsd(params.amountUsd);
+  const accountDisplay = params.destination || 'n/a';
+  const batchDisplay = params.payoutTxHash || 'n/a';
+
+  const isRequested = params.status === 'requested';
+  const isApproved = params.status === 'approved';
+  const badge = isRequested ? 'Withdrawal Request' : isApproved ? 'Withdrawal Sent' : 'Withdrawal Declined';
+  const badgeColor: AccentTone = isRequested ? 'amber' : isApproved ? 'green' : 'rose';
+  const subject = isRequested
+    ? `Withdrawal Request has been sent — ${amountFormatted}`
+    : isApproved
+      ? `Withdrawal has been sent — ${amountFormatted}`
+      : `Withdrawal Declined & Refunded — ${amountFormatted}`;
+
+  const summaryLine = isRequested
+    ? `User ${safeName} (${params.email}) requested to withdraw ${amountFormatted} via ${params.cryptoCurrency} (${params.cryptoNetwork}) to ${accountDisplay}${params.ip ? ` from IP ${params.ip}` : ''}.`
+    : isApproved
+      ? `User ${safeName} (${params.email}) received ${amountFormatted} to ${params.cryptoCurrency} (${params.cryptoNetwork}) account ${accountDisplay}. Batch is ${batchDisplay}.`
+      : `Withdrawal ${params.requestId} for ${safeName} (${params.email}) of ${amountFormatted} was declined and refunded. Reason: ${params.reason || 'Returned to available balance'}.`;
+
+  const html = renderEmailShell({
+    preheader: summaryLine,
+    badge,
+    badgeColor,
+    categoryLabel: 'Admin Payout Alert',
+    heading: isRequested
+      ? 'Withdrawal Request Has Been Sent'
+      : isApproved
+        ? 'Withdrawal Has Been Sent'
+        : 'Withdrawal Declined & Refunded',
+    greetingName: 'Indexa Capital Admin Desk',
+    intro: summaryLine,
+    bodyHtml: `
+      ${renderAmountSummaryCard({
+        label: isRequested ? 'Requested Withdrawal' : isApproved ? 'Sent Withdrawal' : 'Refunded Withdrawal',
+        amountUsd: params.amountUsd,
+        subtitle: `${params.cryptoCurrency} · ${params.cryptoNetwork}`,
+        tone: badgeColor,
+      })}
+      ${renderDetailsTable([
+        { label: 'Investor', value: safeName },
+        { label: 'Investor Email', value: params.email },
+        { label: 'Request ID', value: params.requestId, mono: true },
+        { label: 'Asset / Network', value: `${params.cryptoCurrency} (${params.cryptoNetwork})` },
+        { label: 'Destination Account', value: accountDisplay, mono: true },
+        { label: 'Batch / TXID', value: batchDisplay, mono: true },
+        ...(params.ip ? [{ label: 'Client IP', value: params.ip, mono: true }] : []),
+        ...(params.reason ? [{ label: 'Reason', value: params.reason }] : []),
+        { label: 'Status', value: isRequested ? 'Pending Approval' : isApproved ? 'Dispatched' : 'Refunded' },
+      ])}
+    `,
+    cta: {
+      label: 'Manage Withdrawals',
+      href: `${appUrl}/admin/withdrawals`,
+      tone: isApproved ? 'emerald' : 'light',
+    },
+    footerNote: 'Automated administrative payout notification sent to Indexa Capital Desk.',
+  });
+
+  const text = [
+    summaryLine,
+    `Request ID: ${params.requestId}`,
+    `Destination: ${accountDisplay}`,
+    `Batch / TXID: ${batchDisplay}`,
+    params.ip ? `IP: ${params.ip}` : '',
+    params.reason ? `Reason: ${params.reason}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return sendTransactionalEmail({ to: adminTo, subject, html, text });
+}
+
+export async function sendAdminInvestmentAlertEmail(params: {
+  fullName: string;
+  email: string;
+  userId: string;
+  planName: string;
+  amountUsd: number;
+  dailyProfitUsd: number;
+  cyclesTotal: number;
+  investmentId: string;
+  ip?: string;
+}): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  const adminTo = getAdminAlertEmail();
+  const appUrl = getPublicAppUrl();
+  const safeName = params.fullName || params.email.split('@')[0] || 'Investor';
+  const amountFormatted = formatUsd(params.amountUsd);
+  const subject = `New Plan Activation (${params.planName}) — ${amountFormatted}`;
+  const summaryLine = `User ${safeName} (${params.email}) allocated ${amountFormatted} into ${params.planName} (${params.cyclesTotal} cycles · ${formatUsd(params.dailyProfitUsd)}/day)${params.ip ? ` from IP ${params.ip}` : ''}.`;
+
+  const html = renderEmailShell({
+    preheader: summaryLine,
+    badge: 'Plan Activated',
+    badgeColor: 'green',
+    categoryLabel: 'Admin Portfolio Alert',
+    heading: 'New Investment Plan Activated',
+    greetingName: 'Indexa Capital Admin Desk',
+    intro: summaryLine,
+    bodyHtml: `
+      ${renderAmountSummaryCard({
+        label: 'Allocated Principal',
+        amountUsd: params.amountUsd,
+        subtitle: `${params.planName} · ${params.cyclesTotal}-Day Cycle`,
+        tone: 'green',
+      })}
+      ${renderDetailsTable([
+        { label: 'Investor', value: safeName },
+        { label: 'Investor Email', value: params.email },
+        { label: 'Investment ID', value: params.investmentId, mono: true },
+        { label: 'Plan', value: params.planName },
+        { label: 'Daily Accrual', value: `${formatUsd(params.dailyProfitUsd)} / day` },
+        { label: 'Cycle Horizon', value: `${params.cyclesTotal} Days` },
+        ...(params.ip ? [{ label: 'Client IP', value: params.ip, mono: true }] : []),
+      ])}
+    `,
+    cta: {
+      label: 'Open Admin Console',
+      href: `${appUrl}/admin/settlements`,
+      tone: 'light',
+    },
+    footerNote: 'Automated administrative allocation notification sent to Indexa Capital Desk.',
+  });
+
+  const text = [
+    summaryLine,
+    `Investment ID: ${params.investmentId}`,
+    `Plan: ${params.planName} (${params.cyclesTotal} cycles)`,
+    `Daily Return: ${formatUsd(params.dailyProfitUsd)}`,
+    params.ip ? `IP: ${params.ip}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return sendTransactionalEmail({ to: adminTo, subject, html, text });
+}
+

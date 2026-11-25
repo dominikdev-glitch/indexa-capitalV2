@@ -211,6 +211,53 @@ export async function triggerWelcomeEmailBestEffort(): Promise<void> {
   }
 }
 
+const ADMIN_LOGIN_ALERT_KEY_PREFIX = 'indexa_admin_login_alert_';
+
+export function clearAdminLoginAlertSession(uid?: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      sessionStorage.removeItem(`${ADMIN_LOGIN_ALERT_KEY_PREFIX}${uid}`);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function triggerAdminLoginEmailBestEffort(): void {
+  const run = async () => {
+    try {
+      const user = auth.currentUser;
+      if (!user) return;
+      const sessionKey = `${ADMIN_LOGIN_ALERT_KEY_PREFIX}${user.uid}`;
+      try {
+        if (sessionStorage.getItem(sessionKey) === '1') return;
+      } catch {
+        // Continue to server-side deduplication
+      }
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/email/admin-login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        try {
+          sessionStorage.setItem(sessionKey, '1');
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    } catch {
+      // Non-blocking best effort
+    }
+  };
+  void run();
+}
+
 export function triggerTransactionEmailBestEffort(params: {
   event:
     | 'deposit_submitted'
@@ -218,7 +265,8 @@ export function triggerTransactionEmailBestEffort(params: {
     | 'deposit_declined'
     | 'withdrawal_requested'
     | 'withdrawal_approved'
-    | 'withdrawal_rejected';
+    | 'withdrawal_rejected'
+    | 'investment_created';
   recordId: string;
   sourceCollection?: 'transactions' | 'depositTickets';
   reason?: string;

@@ -72,6 +72,7 @@ import { AdminPlansPage } from './admin/AdminPlansPage.tsx';
 import { AdminLedgerPage } from './admin/AdminLedgerPage.tsx';
 import { AdminAccessPage } from './admin/AdminAccessPage.tsx';
 import { AdminWalletsPage } from './admin/AdminWalletsPage.tsx';
+import { triggerAdminLoginEmailBestEffort } from '../services/emailNotifications.ts';
 
 interface AdminViewProps {
   onNavigate?: (tab: string) => void;
@@ -175,6 +176,12 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       onNavigate('dashboard');
     }
   };
+
+  useEffect(() => {
+    if (firebaseUser?.uid && isAdmin) {
+      triggerAdminLoginEmailBestEffort();
+    }
+  }, [firebaseUser?.uid, isAdmin]);
 
   useEffect(() => {
     if (!firebaseUser || !isAdmin) {

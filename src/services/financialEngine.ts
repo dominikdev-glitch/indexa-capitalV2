@@ -928,6 +928,10 @@ export async function createInvestmentPosition(params: {
 
   try {
     await batch.commit();
+    triggerTransactionEmailBestEffort({
+      event: 'investment_created',
+      recordId: investmentId,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `investments/${investmentId}`);
   }

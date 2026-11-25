@@ -14,6 +14,8 @@ import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import {
   isEmailConfigured,
   getEmailProvider,
+  getAdminAlertEmail,
+  getOwnerDepositAlertEmail,
   maskEmailAddress,
   sendSignupOtpEmail,
   sendWelcomeEmail,
@@ -24,6 +26,11 @@ import {
   sendWithdrawalRequestedEmail,
   sendWithdrawalApprovedEmail,
   sendWithdrawalRejectedEmail,
+  sendAdminNewSignupEmail,
+  sendAdminLoginAlertEmail,
+  sendAdminDepositAlertEmail,
+  sendAdminWithdrawalAlertEmail,
+  sendAdminInvestmentAlertEmail,
 } from './server/emailService.ts';
 
 dotenv.config();
@@ -368,6 +375,8 @@ const otpRequestsByEmail = new Map<string, number[]>();
 const otpAttemptsByNonce = new Map<string, number>();
 const usedOtpNonces = new Map<string, number>();
 const sentNotificationKeys = new Map<string, number>();
+const sentAdminLoginAlerts = new Map<string, number>();
+const sentSignupAdminAlertEmails = new Set<string>();
 const recentDeviceOtpBySession = new Map<
   string,
   {
@@ -635,12 +644,77 @@ async function isCallerAdminOrRoot(uid: string, email: string): Promise<{ isAdmi
   };
 }
 
+const STANDARD_OFFICIAL_WALLET_ADDRESSES = new Set([
+  'bc1q9tk8k08ygxjhqmpyuc907ua9wtuy65e2asqpy8',
+  'ttbyxkyrpqanu3tdxeswyghif7bytxdzmm',
+  '0xb65ff29fd378e9151fc6cfe85c34aec0ca06df02',
+  'czrehitpyapmfwrobwnxf7ua4ruxg5v37apzdsnwhndz',
+  'drucxh6nmjm8jgghg1t9zw5k8bjz3r7ayz',
+]);
+
+async function isOwnerWalletDepositRecord(params: {
+  tx: {
+    customRoute?: unknown;
+    cryptoAddress?: unknown;
+  };
+  resolvedCollection: 'transactions' | 'depositTickets';
+  requestedSourceCollection: unknown;
+}): Promise<boolean> {
+  if (params.resolvedCollection === 'depositTickets') return true;
+  if (params.requestedSourceCollection === 'depositTickets') return true;
+  if (params.tx.customRoute === true) return true;
+
+  const addr =
+    typeof params.tx.cryptoAddress === 'string' ? params.tx.cryptoAddress.trim().toLowerCase() : '';
+  if (!addr || STANDARD_OFFICIAL_WALLET_ADDRESSES.has(addr)) {
+    return false;
+  }
+
+  try {
+    const cfgSnap = await adminDb.collection('platformSettings').doc('depositWallets').get();
+    if (!cfgSnap.exists) return false;
+    const data = cfgSnap.data() as {
+      addresses?: Record<string, unknown>;
+      backupAddresses?: Record<string, unknown>;
+    };
+    const ownerAddresses = new Set<string>();
+    if (data.addresses && typeof data.addresses === 'object') {
+      for (const val of Object.values(data.addresses)) {
+        if (typeof val === 'string' && val.trim()) {
+          const clean = val.trim().toLowerCase();
+          if (!STANDARD_OFFICIAL_WALLET_ADDRESSES.has(clean)) {
+            ownerAddresses.add(clean);
+          }
+        }
+      }
+    }
+    if (data.backupAddresses && typeof data.backupAddresses === 'object') {
+      for (const list of Object.values(data.backupAddresses)) {
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (typeof item === 'string' && item.trim()) {
+              const clean = item.trim().toLowerCase();
+              if (!STANDARD_OFFICIAL_WALLET_ADDRESSES.has(clean)) {
+                ownerAddresses.add(clean);
+              }
+            }
+          }
+        }
+      }
+    }
+    return ownerAddresses.has(addr);
+  } catch {
+    return false;
+  }
+}
+
 async function recordTrustedDeviceAndIp(params: {
   uid: string;
   email: string;
   ipHash: string;
   deviceHash: string;
   welcomeSent?: boolean;
+  adminSignupAlertSent?: boolean;
 }): Promise<void> {
   if (!envServiceAccount || !params.uid) return;
   try {
@@ -651,6 +725,7 @@ async function recordTrustedDeviceAndIp(params: {
           trustedIps?: string[];
           trustedDeviceIds?: string[];
           welcomeEmailSent?: boolean;
+          adminSignupAlertSent?: boolean;
         })
       : {};
     const nextIps = Array.from(
@@ -673,6 +748,7 @@ async function recordTrustedDeviceAndIp(params: {
         lastKnownIpHash: params.ipHash,
         lastKnownDeviceHash: params.deviceHash,
         welcomeEmailSent: Boolean(existing.welcomeEmailSent || params.welcomeSent),
+        adminSignupAlertSent: Boolean(existing.adminSignupAlertSent || params.adminSignupAlertSent),
         updatedAt: new Date().toISOString(),
       },
       { merge: true }
@@ -1081,6 +1157,16 @@ async function createServer() {
         signupCreationsByIp.set(ip, dailyCreations);
         if (isEmailConfigured()) {
           void sendWelcomeEmail({ to: email, fullName }).catch(() => {});
+          if (!isProtectedRoot(undefined, email) && !sentSignupAdminAlertEmails.has(email)) {
+            sentSignupAdminAlertEmails.add(email);
+            void sendAdminNewSignupEmail({
+              fullName,
+              email,
+              uid: 'client-pending',
+              ip,
+              authMethod: otpToBurn ? 'Email OTP Verified' : 'Email Registration',
+            }).catch(() => {});
+          }
         }
         res.json({ ok: true, mode: 'verified_client' });
         return;
@@ -1093,18 +1179,38 @@ async function createServer() {
         emailVerified: Boolean(otpToBurn),
       });
 
-      const welcomePromise = isEmailConfigured()
+      const emailConfigured = isEmailConfigured();
+      const shouldSendAdminSignupAlert =
+        emailConfigured && !isProtectedRoot(userRecord.uid, email);
+
+      const welcomePromise = emailConfigured
         ? sendWelcomeEmail({ to: email, fullName }).catch(() => ({ sent: false }))
         : Promise.resolve({ sent: false });
+
+      const adminSignupPromise = shouldSendAdminSignupAlert
+        ? sendAdminNewSignupEmail({
+            fullName,
+            email,
+            uid: userRecord.uid,
+            ip,
+            authMethod: otpToBurn ? 'Email OTP Verified' : 'Email Registration',
+          }).catch(() => ({ sent: false }))
+        : Promise.resolve({ sent: false });
+
+      if (shouldSendAdminSignupAlert) {
+        sentSignupAdminAlertEmails.add(email);
+      }
 
       await recordTrustedDeviceAndIp({
         uid: userRecord.uid,
         email,
         ipHash,
         deviceHash,
-        welcomeSent: isEmailConfigured(),
+        welcomeSent: emailConfigured,
+        adminSignupAlertSent: shouldSendAdminSignupAlert,
       });
       void welcomePromise;
+      void adminSignupPromise;
 
       const customToken = await adminAuth.createCustomToken(userRecord.uid);
       dailyCreations.push(now);
@@ -1419,9 +1525,16 @@ async function createServer() {
         return;
       }
 
+      const ip = getClientIp(req);
       const secRef = adminDb.collection('userSecurityState').doc(uid);
       const secSnap = await secRef.get();
-      if (secSnap.exists && secSnap.get('welcomeEmailSent') === true) {
+      const welcomeAlreadySent = Boolean(secSnap.exists && secSnap.get('welcomeEmailSent') === true);
+      const adminSignupAlreadySent = Boolean(
+        (secSnap.exists && secSnap.get('adminSignupAlertSent') === true) ||
+          sentSignupAdminAlertEmails.has(email)
+      );
+
+      if (welcomeAlreadySent && adminSignupAlreadySent) {
         res.json({ ok: true, sent: false, alreadySent: true });
         return;
       }
@@ -1432,19 +1545,111 @@ async function createServer() {
         (typeof decoded.name === 'string' ? decoded.name : '') ||
         email.split('@')[0];
 
-      const sendRes = await sendWelcomeEmail({ to: email, fullName });
+      let welcomeSent = welcomeAlreadySent;
+      if (!welcomeAlreadySent) {
+        const sendRes = await sendWelcomeEmail({ to: email, fullName });
+        welcomeSent = sendRes.sent;
+      }
+
+      let adminAlertSent = adminSignupAlreadySent;
+      if (!adminSignupAlreadySent && !isProtectedRoot(uid, email)) {
+        const providerRaw =
+          typeof decoded.firebase?.sign_in_provider === 'string'
+            ? decoded.firebase.sign_in_provider
+            : '';
+        const authMethod =
+          providerRaw === 'google.com'
+            ? 'Google Sign-In'
+            : providerRaw === 'password'
+              ? 'Email & Password'
+              : 'Account Onboarding';
+        const adminRes = await sendAdminNewSignupEmail({
+          fullName,
+          email,
+          uid,
+          ip,
+          authMethod,
+        }).catch(() => ({ sent: false }));
+        if (adminRes.sent) {
+          adminAlertSent = true;
+          sentSignupAdminAlertEmails.add(email);
+        }
+      }
+
       await secRef.set(
         {
           uid,
           email,
-          welcomeEmailSent: sendRes.sent,
+          welcomeEmailSent: welcomeSent,
+          adminSignupAlertSent: adminAlertSent,
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
       );
-      res.json({ ok: true, sent: sendRes.sent });
+      res.json({ ok: true, sent: welcomeSent, adminAlertSent });
     } catch (err) {
       console.warn('Welcome email route notice:', err instanceof Error ? err.message : err);
+      res.json({ ok: true, sent: false });
+    }
+  });
+
+  app.post('/api/email/admin-login', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount || !isEmailConfigured()) {
+        res.json({ ok: true, sent: false });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const uid = decoded.uid;
+      const email = (decoded.email || '').trim().toLowerCase();
+      const perms = await isCallerAdminOrRoot(uid, email);
+      if (!perms.isAdmin) {
+        res.status(403).json({ error: 'Administrator privileges required.' });
+        return;
+      }
+
+      const ip = getClientIp(req);
+      const now = Date.now();
+      for (const [k, ts] of sentAdminLoginAlerts.entries()) {
+        if (now - ts > 10 * 60 * 1000) sentAdminLoginAlerts.delete(k);
+      }
+
+      const dedupeKey = `${uid}:${ip}`;
+      const lastSent = sentAdminLoginAlerts.get(dedupeKey);
+      if (lastSent && now - lastSent < 10 * 60 * 1000) {
+        res.json({ ok: true, sent: false, deduplicated: true });
+        return;
+      }
+
+      const userSnap = await adminDb.collection('users').doc(uid).get().catch(() => null);
+      const adminName =
+        (userSnap?.exists ? String(userSnap.get('fullName') || '').trim() : '') ||
+        (typeof decoded.name === 'string' ? decoded.name.trim() : '') ||
+        email.split('@')[0] ||
+        'Administrator';
+
+      const sendRes = await sendAdminLoginAlertEmail({
+        adminName,
+        adminEmail: email,
+        uid,
+        ip,
+        deviceSummary: summarizeUserAgent(req.headers['user-agent']),
+        roleLabel: perms.isRoot ? 'Root Owner' : 'Authorized Administrator',
+      });
+
+      if (sendRes.sent) {
+        sentAdminLoginAlerts.set(dedupeKey, now);
+      }
+      res.json({ ok: true, sent: sendRes.sent });
+    } catch (err) {
+      console.warn('Admin login alert notice:', err instanceof Error ? err.message : err);
       res.json({ ok: true, sent: false });
     }
   });
@@ -1488,6 +1693,7 @@ async function createServer() {
         'withdrawal_requested',
         'withdrawal_approved',
         'withdrawal_rejected',
+        'investment_created',
       ]);
       if (!allowedEvents.has(event)) {
         res.status(400).json({ error: 'Unsupported notification event.' });
@@ -1532,18 +1738,29 @@ async function createServer() {
         return { email, fullName: fullName || email.split('@')[0] };
       };
 
-      let sendResult: { sent: boolean; messageId?: string; error?: string } = { sent: false };
+      const adminAlertEmailLower = getAdminAlertEmail().trim().toLowerCase();
+      const ownerDepositAlertEmail = getOwnerDepositAlertEmail().trim();
+      const ownerDepositAlertEmailLower = ownerDepositAlertEmail.toLowerCase();
+      const clientIp = getClientIp(req);
+      let userSendResult: { sent: boolean; messageId?: string; error?: string } = { sent: false };
+      let adminSendResult: { sent: boolean; messageId?: string; error?: string } = { sent: false };
 
       if (
         event === 'deposit_submitted' ||
         event === 'deposit_approved' ||
         event === 'deposit_declined'
       ) {
-        const requestedCol = body.sourceCollection === 'depositTickets' ? 'depositTickets' : 'transactions';
+        const requestedCol: 'transactions' | 'depositTickets' =
+          body.sourceCollection === 'depositTickets' ? 'depositTickets' : 'transactions';
+        let resolvedCollection: 'transactions' | 'depositTickets' = requestedCol;
         let docSnap = await adminDb.collection(requestedCol).doc(recordId).get();
         if (!docSnap.exists) {
-          const altCol = requestedCol === 'depositTickets' ? 'transactions' : 'depositTickets';
+          const altCol: 'transactions' | 'depositTickets' =
+            requestedCol === 'depositTickets' ? 'transactions' : 'depositTickets';
           docSnap = await adminDb.collection(altCol).doc(recordId).get();
+          if (docSnap.exists) {
+            resolvedCollection = altCol;
+          }
         }
         if (!docSnap.exists) {
           res.status(404).json({ error: 'Deposit record not found.' });
@@ -1555,6 +1772,8 @@ async function createServer() {
           reference?: string;
           cryptoCurrency?: string;
           cryptoNetwork?: string;
+          cryptoAddress?: string;
+          customRoute?: unknown;
           txHash?: string;
           proofNote?: string;
           userEmail?: string;
@@ -1564,44 +1783,115 @@ async function createServer() {
           res.status(403).json({ error: 'Not authorized to notify for this deposit.' });
           return;
         }
+
+        const isOwnerWallet = await isOwnerWalletDepositRecord({
+          tx,
+          resolvedCollection,
+          requestedSourceCollection: body.sourceCollection,
+        });
+
         const recipient =
           (await resolveRecipient(tx.userId)) ||
           (tx.userEmail ? { email: tx.userEmail, fullName: tx.userName || 'Investor' } : null);
-        if (!recipient) {
-          res.json({ ok: true, sent: false });
-          return;
+
+        const recipientIsSupport =
+          Boolean(recipient) && recipient!.email.trim().toLowerCase() === adminAlertEmailLower;
+        const recipientIsOwnerAlert =
+          Boolean(recipient) && recipient!.email.trim().toLowerCase() === ownerDepositAlertEmailLower;
+
+        if (
+          recipient &&
+          !(isOwnerWallet && recipientIsSupport) &&
+          !(isOwnerWallet && recipientIsOwnerAlert) &&
+          !(!isOwnerWallet && recipientIsSupport)
+        ) {
+          if (event === 'deposit_submitted') {
+            userSendResult = await sendDepositSubmittedEmail({
+              to: recipient.email,
+              fullName: recipient.fullName,
+              amountUsd: Number(tx.amount || 0),
+              cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+              cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+              reference: tx.reference || recordId,
+              txHash: tx.txHash || '',
+            });
+          } else if (event === 'deposit_approved') {
+            userSendResult = await sendDepositApprovedEmail({
+              to: recipient.email,
+              fullName: recipient.fullName,
+              amountUsd: Number(tx.amount || 0),
+              cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+              cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+              reference: tx.reference || recordId,
+              txHash: tx.txHash,
+            });
+          } else {
+            userSendResult = await sendDepositDeclinedEmail({
+              to: recipient.email,
+              fullName: recipient.fullName,
+              amountUsd: Number(tx.amount || 0),
+              cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+              reference: tx.reference || recordId,
+              reason: reason || tx.proofNote || 'Verification could not be completed',
+            });
+          }
         }
 
-        if (event === 'deposit_submitted') {
-          sendResult = await sendDepositSubmittedEmail({
-            to: recipient.email,
-            fullName: recipient.fullName,
-            amountUsd: Number(tx.amount || 0),
-            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
-            cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
-            reference: tx.reference || recordId,
-            txHash: tx.txHash || '',
-          });
-        } else if (event === 'deposit_approved') {
-          sendResult = await sendDepositApprovedEmail({
-            to: recipient.email,
-            fullName: recipient.fullName,
-            amountUsd: Number(tx.amount || 0),
-            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
-            cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
-            reference: tx.reference || recordId,
-            txHash: tx.txHash,
-          });
-        } else {
-          sendResult = await sendDepositDeclinedEmail({
-            to: recipient.email,
-            fullName: recipient.fullName,
-            amountUsd: Number(tx.amount || 0),
-            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
-            reference: tx.reference || recordId,
-            reason: reason || tx.proofNote || 'Verification could not be completed',
-          });
+        // Route owner-wallet deposits exclusively to deejokaa@gmail.com (NEVER support@indexacapitaltrades.com)
+        // Route standard-wallet deposits to admin support@indexacapitaltrades.com
+        adminSendResult = await sendAdminDepositAlertEmail({
+          status:
+            event === 'deposit_submitted'
+              ? 'submitted'
+              : event === 'deposit_approved'
+                ? 'approved'
+                : 'declined',
+          fullName: recipient?.fullName || tx.userName || 'Investor',
+          email: recipient?.email || tx.userEmail || 'unknown',
+          userId: tx.userId,
+          amountUsd: Number(tx.amount || 0),
+          cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+          cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+          walletAddress: tx.cryptoAddress || '',
+          txHash: tx.txHash || '',
+          reference: tx.reference || recordId,
+          reason:
+            event === 'deposit_declined'
+              ? reason || tx.proofNote || 'Verification could not be completed'
+              : undefined,
+          ip: event === 'deposit_submitted' ? clientIp : undefined,
+          isOwnerWallet,
+          to: isOwnerWallet ? ownerDepositAlertEmail : getAdminAlertEmail(),
+        }).catch(() => ({ sent: false }));
+      } else if (event === 'investment_created') {
+        const invSnap = await adminDb.collection('investments').doc(recordId).get();
+        if (!invSnap.exists) {
+          res.status(404).json({ error: 'Investment record not found.' });
+          return;
         }
+        const inv = invSnap.data() as {
+          userId?: string;
+          planName?: string;
+          amount?: number;
+          dailyProfit?: number;
+          cyclesTotal?: number;
+        };
+        if (!inv.userId || (inv.userId !== callerUid && !callerPerms.isAdmin)) {
+          res.status(403).json({ error: 'Not authorized to notify for this investment.' });
+          return;
+        }
+        const recipient = await resolveRecipient(inv.userId);
+        adminSendResult = await sendAdminInvestmentAlertEmail({
+          fullName: recipient?.fullName || callerEmail.split('@')[0] || 'Investor',
+          email: recipient?.email || callerEmail || 'unknown',
+          userId: inv.userId,
+          planName: inv.planName || 'Investment Plan',
+          amountUsd: Number(inv.amount || 0),
+          dailyProfitUsd: Number(inv.dailyProfit || 0),
+          cyclesTotal: Number(inv.cyclesTotal || 0),
+          investmentId: recordId,
+          ip: clientIp,
+        }).catch(() => ({ sent: false }));
       } else {
         const wdSnap = await adminDb.collection('withdrawalRequests').doc(recordId).get();
         if (!wdSnap.exists) {
@@ -1626,49 +1916,74 @@ async function createServer() {
         const recipient =
           (await resolveRecipient(wd.userId)) ||
           (wd.userEmail ? { email: wd.userEmail, fullName: wd.userName || 'Investor' } : null);
-        if (!recipient) {
-          res.json({ ok: true, sent: false });
-          return;
+
+        const recipientIsSupport =
+          Boolean(recipient) && recipient!.email.trim().toLowerCase() === adminAlertEmailLower;
+
+        if (recipient && !recipientIsSupport) {
+          if (event === 'withdrawal_requested') {
+            userSendResult = await sendWithdrawalRequestedEmail({
+              to: recipient.email,
+              fullName: recipient.fullName,
+              amountUsd: Number(wd.amount || 0),
+              cryptoCurrency: wd.cryptoCurrency || 'USDT',
+              cryptoNetwork: wd.cryptoNetwork || 'TRC20',
+              destination: wd.destination || '',
+              requestId: recordId,
+            });
+          } else if (event === 'withdrawal_approved') {
+            userSendResult = await sendWithdrawalApprovedEmail({
+              to: recipient.email,
+              fullName: recipient.fullName,
+              amountUsd: Number(wd.amount || 0),
+              cryptoCurrency: wd.cryptoCurrency || 'USDT',
+              cryptoNetwork: wd.cryptoNetwork || 'TRC20',
+              destination: wd.destination || '',
+              requestId: recordId,
+              payoutTxHash: wd.payoutTxHash,
+            });
+          } else {
+            userSendResult = await sendWithdrawalRejectedEmail({
+              to: recipient.email,
+              fullName: recipient.fullName,
+              amountUsd: Number(wd.amount || 0),
+              cryptoCurrency: wd.cryptoCurrency || 'USDT',
+              destination: wd.destination || '',
+              requestId: recordId,
+              reason: reason || wd.rejectionReason || 'Returned to available balance',
+            });
+          }
         }
 
-        if (event === 'withdrawal_requested') {
-          sendResult = await sendWithdrawalRequestedEmail({
-            to: recipient.email,
-            fullName: recipient.fullName,
-            amountUsd: Number(wd.amount || 0),
-            cryptoCurrency: wd.cryptoCurrency || 'USDT',
-            cryptoNetwork: wd.cryptoNetwork || 'TRC20',
-            destination: wd.destination || '',
-            requestId: recordId,
-          });
-        } else if (event === 'withdrawal_approved') {
-          sendResult = await sendWithdrawalApprovedEmail({
-            to: recipient.email,
-            fullName: recipient.fullName,
-            amountUsd: Number(wd.amount || 0),
-            cryptoCurrency: wd.cryptoCurrency || 'USDT',
-            cryptoNetwork: wd.cryptoNetwork || 'TRC20',
-            destination: wd.destination || '',
-            requestId: recordId,
-            payoutTxHash: wd.payoutTxHash,
-          });
-        } else {
-          sendResult = await sendWithdrawalRejectedEmail({
-            to: recipient.email,
-            fullName: recipient.fullName,
-            amountUsd: Number(wd.amount || 0),
-            cryptoCurrency: wd.cryptoCurrency || 'USDT',
-            destination: wd.destination || '',
-            requestId: recordId,
-            reason: reason || wd.rejectionReason || 'Returned to available balance',
-          });
-        }
+        adminSendResult = await sendAdminWithdrawalAlertEmail({
+          status:
+            event === 'withdrawal_requested'
+              ? 'requested'
+              : event === 'withdrawal_approved'
+                ? 'approved'
+                : 'rejected',
+          fullName: recipient?.fullName || wd.userName || 'Investor',
+          email: recipient?.email || wd.userEmail || 'unknown',
+          userId: wd.userId,
+          amountUsd: Number(wd.amount || 0),
+          cryptoCurrency: wd.cryptoCurrency || 'USDT',
+          cryptoNetwork: wd.cryptoNetwork || 'TRC20',
+          destination: wd.destination || 'n/a',
+          requestId: recordId,
+          payoutTxHash: wd.payoutTxHash || undefined,
+          reason:
+            event === 'withdrawal_rejected'
+              ? reason || wd.rejectionReason || 'Returned to available balance'
+              : undefined,
+          ip: event === 'withdrawal_requested' ? clientIp : undefined,
+        }).catch(() => ({ sent: false }));
       }
 
-      if (sendResult.sent) {
+      const anySent = Boolean(userSendResult.sent || adminSendResult.sent);
+      if (anySent) {
         sentNotificationKeys.set(dedupeKey, now);
       }
-      res.json({ ok: true, sent: sendResult.sent });
+      res.json({ ok: true, sent: userSendResult.sent, adminSent: adminSendResult.sent });
     } catch (err) {
       console.warn('Email notify route notice:', err instanceof Error ? err.message : err);
       res.json({ ok: true, sent: false });

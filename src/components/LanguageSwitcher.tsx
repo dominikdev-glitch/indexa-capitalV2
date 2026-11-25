@@ -81,7 +81,8 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
         lang.name.toLowerCase().includes(q) ||
         lang.nativeName.toLowerCase().includes(q) ||
         lang.code.toLowerCase().includes(q) ||
-        lang.shortCode.toLowerCase().includes(q)
+        lang.shortCode.toLowerCase().includes(q) ||
+        (lang.aliases && lang.aliases.some((alias) => alias.toLowerCase().includes(q)))
     );
   }, [languages, search]);
 
@@ -133,11 +134,21 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search language..."
-            className={`w-full bg-[#18181D] border border-[#272730] focus:border-[#4ADE80]/60 rounded-xl pl-9 pr-3 ${
-              mobileMode ? 'py-2.5' : 'py-1.5'
-            } text-white placeholder-[#71717A] focus:outline-none`}
+            placeholder="Search any language..."
+            className={`w-full bg-[#18181D] border border-[#272730] focus:border-[#4ADE80]/60 rounded-xl pl-9 ${
+              search ? 'pr-8' : 'pr-3'
+            } ${mobileMode ? 'py-2.5' : 'py-1.5'} text-white placeholder-[#71717A] focus:outline-none`}
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear language search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
         {translateError && (
           <p className="mt-2 px-1 text-xs text-amber-400 leading-snug">
@@ -148,7 +159,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
 
       <div
         className={`${
-          mobileMode ? 'flex-1 overflow-y-auto p-3 space-y-1.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]' : 'max-h-64 overflow-y-auto p-1.5 space-y-0.5'
+          mobileMode ? 'flex-1 overflow-y-auto p-3 space-y-1.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]' : 'max-h-72 overflow-y-auto p-1.5 space-y-0.5'
         }`}
       >
         {filteredLanguages.length === 0 ? (
