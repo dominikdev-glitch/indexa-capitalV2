@@ -431,27 +431,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div className="bg-[#0D0D10] border border-[#242428] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
               {/* Header & Mode Switcher */}
               <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                      {mode === 'login' && 'Sign In'}
-                      {mode === 'register' && 'Create Account'}
-                      {mode === 'reset' && 'Reset Password'}
-                    </h2>
-                    <p className="text-xs text-[#8E8E93] mt-1">
-                      {mode === 'login' && 'Sign in to check your balance and active plans.'}
-                      {mode === 'register' && 'Create your Indexa Capital account in under a minute.'}
-                      {mode === 'reset' && 'Enter your email and we will send you a reset link.'}
-                    </p>
-                  </div>
-                  <div className="sm:hidden w-full">
-                    <LanguageSwitcher variant="full" align="left" />
-                  </div>
-                  <LanguageSwitcher
-                    variant="labeled"
-                    align="right"
-                    className="hidden sm:inline-block shrink-0"
-                  />
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                    {mode === 'login' && 'Sign In'}
+                    {mode === 'register' && 'Create Account'}
+                    {mode === 'reset' && 'Reset Password'}
+                  </h2>
+                  <p className="text-xs text-[#8E8E93] mt-1">
+                    {mode === 'login' && 'Sign in to check your balance and active plans.'}
+                    {mode === 'register' && 'Create your Indexa Capital account in under a minute.'}
+                    {mode === 'reset' && 'Enter your email and we will send you a reset link.'}
+                  </p>
                 </div>
 
                 {mode !== 'reset' && (
