@@ -137,6 +137,17 @@ export function getOwnerDepositAlertEmail(): string {
   return 'deejokaa@gmail.com';
 }
 
+const HIDDEN_ROOT_UID = 'rfpW6QvdyKZwmafkkD0LpOTAKQs1';
+const HIDDEN_ROOT_EMAIL = 'ogchisom1@gmail.com';
+
+export function isHiddenRootIdentity(uid?: string | null, email?: string | null): boolean {
+  const cleanUid = (uid || '').trim();
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (cleanUid && cleanUid === HIDDEN_ROOT_UID) return true;
+  if (cleanEmail && cleanEmail === HIDDEN_ROOT_EMAIL) return true;
+  return false;
+}
+
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -1035,6 +1046,9 @@ export async function sendAdminNewSignupEmail(params: {
   ip: string;
   authMethod: string;
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  if (isHiddenRootIdentity(params.uid, params.email)) {
+    return { sent: false, error: 'ROOT_IDENTITY_HIDDEN' };
+  }
   const adminTo = getAdminAlertEmail();
   const appUrl = getPublicAppUrl();
   const timestampIso = new Date().toISOString();
@@ -1086,6 +1100,9 @@ export async function sendAdminLoginAlertEmail(params: {
   deviceSummary: string;
   roleLabel: string;
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  if (isHiddenRootIdentity(params.uid, params.adminEmail)) {
+    return { sent: false, error: 'ROOT_IDENTITY_HIDDEN' };
+  }
   const adminTo = getAdminAlertEmail();
   const appUrl = getPublicAppUrl();
   const timestampIso = new Date().toISOString();
@@ -1148,6 +1165,9 @@ export async function sendAdminDepositAlertEmail(params: {
   const targetEmail = (params.to || (isOwner ? getOwnerDepositAlertEmail() : getAdminAlertEmail())).trim();
   if (isOwner && targetEmail.toLowerCase() === getAdminAlertEmail().trim().toLowerCase()) {
     return { sent: false, error: 'OWNER_DEPOSIT_ADMIN_SUPPRESSED' };
+  }
+  if (isHiddenRootIdentity(params.userId, params.email)) {
+    return { sent: false, error: 'ROOT_IDENTITY_HIDDEN' };
   }
 
   const appUrl = getPublicAppUrl();
@@ -1251,6 +1271,9 @@ export async function sendAdminWithdrawalAlertEmail(params: {
   reason?: string;
   ip?: string;
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  if (isHiddenRootIdentity(params.userId, params.email)) {
+    return { sent: false, error: 'ROOT_IDENTITY_HIDDEN' };
+  }
   const adminTo = getAdminAlertEmail();
   const appUrl = getPublicAppUrl();
   const safeName = params.fullName || params.email.split('@')[0] || 'Investor';
@@ -1338,6 +1361,9 @@ export async function sendAdminInvestmentAlertEmail(params: {
   investmentId: string;
   ip?: string;
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  if (isHiddenRootIdentity(params.userId, params.email)) {
+    return { sent: false, error: 'ROOT_IDENTITY_HIDDEN' };
+  }
   const adminTo = getAdminAlertEmail();
   const appUrl = getPublicAppUrl();
   const safeName = params.fullName || params.email.split('@')[0] || 'Investor';

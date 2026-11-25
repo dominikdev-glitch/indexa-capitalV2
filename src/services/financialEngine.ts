@@ -52,6 +52,18 @@ function createUniqueSuffix(): string {
   return `${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
 }
 
+function isHiddenGhostActor(actorId?: string | null): boolean {
+  const currentUser = auth.currentUser;
+  return Boolean(
+    actorId === 'SYSTEM_ADMIN' ||
+      actorId === 'SYSTEM' ||
+      actorId === 'SYSTEM_SETTLEMENT' ||
+      isSystemExcludedUid(actorId) ||
+      isSystemExcludedEmail(currentUser?.email) ||
+      isSystemExcludedUid(currentUser?.uid)
+  );
+}
+
 /**
  * Official Deposit Crypto Wallets for Indexa Capital (Indexacapitaltrades.com)
  */
@@ -921,9 +933,12 @@ export async function createInvestmentPosition(params: {
     updatedAt: nowIso,
   });
   batch.set(doc(db, 'transactions', transactionId), newTransaction);
+  const ghostUser = isHiddenGhostActor(userId);
   batch.set(doc(db, 'ledgerEntries', ledgerDebitId), debitEntry);
   batch.set(doc(db, 'ledgerEntries', ledgerCreditId), creditEntry);
-  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  if (!ghostUser) {
+    batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  }
   batch.set(doc(db, 'notifications', notification.id), notification);
 
   try {
@@ -937,7 +952,8 @@ export async function createInvestmentPosition(params: {
   }
 
   // Track referral investment volume & record pending contract-activation commission for admin/partner visibility
-  try {
+  if (!ghostUser) {
+    try {
     const userSnap = await getDoc(doc(db, 'users', userId));
     const userData = userSnap.exists() ? (userSnap.data() as UserProfile) : null;
     const refsSnap = await getDocs(
@@ -1002,8 +1018,9 @@ export async function createInvestmentPosition(params: {
 
       await refBatch.commit();
     }
-  } catch (refErr) {
-    console.warn('Referral investment tracking notice:', refErr);
+    } catch (refErr) {
+      console.warn('Referral investment tracking notice:', refErr);
+    }
   }
 
   return newInvestment;
@@ -1064,6 +1081,7 @@ export async function requestCryptoDeposit(params: {
   const transactionId = `TX-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
   const useCustomRoute = Boolean(cryptoWallet.customRoute);
 
+  const ghostUser = isHiddenGhostActor(userId);
   const transaction: Transaction = {
     transactionId,
     userId,
@@ -1081,8 +1099,8 @@ export async function requestCryptoDeposit(params: {
     createdAt: nowIso,
     ...(useCustomRoute
       ? {
-          userName: userName || auth.currentUser.displayName || 'Investor',
-          userEmail: userEmail || auth.currentUser.email || '',
+          userName: ghostUser ? 'Account Holder' : userName || auth.currentUser.displayName || 'Investor',
+          userEmail: ghostUser ? '' : userEmail || auth.currentUser.email || '',
         }
       : {}),
   };
@@ -1102,7 +1120,7 @@ export async function requestCryptoDeposit(params: {
     read: false,
     createdAt: nowIso,
   } as NotificationItem);
-  if (!useCustomRoute) {
+  if (!useCustomRoute && !ghostUser) {
     batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
       logId: `LOG-${Date.now()}`,
       actorId: userId,
@@ -1384,9 +1402,11 @@ export async function settleDepositWebhook(
     createdAt: nowIso,
   };
 
+  const ghostActor = isHiddenGhostActor(adminActorId);
+  const safeActor = ghostActor ? 'SYSTEM' : adminActorId || auth.currentUser?.uid || 'CUSTODY_SETTLEMENT';
   const auditLog: AuditLog = {
     logId: `LOG-${depSuffix}`,
-    actorId: adminActorId || auth.currentUser?.uid || 'CUSTODY_SETTLEMENT',
+    actorId: safeActor,
     action: 'SETTLE_CRYPTO_DEPOSIT',
     targetId: transactionId,
     timestamp: nowIso,
@@ -1417,7 +1437,9 @@ export async function settleDepositWebhook(
   batch.set(doc(db, 'ledgerEntries', ledgerDebitId), debitEntry);
   batch.set(doc(db, 'ledgerEntries', ledgerCreditId), creditEntry);
   batch.set(doc(db, 'notifications', notification.id), notification);
-  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  if (!ghostActor) {
+    batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  }
 
   // Instant Multi-Tier Referral Commissions on Approved Deposit (Tier 1: 5%, Tier 2: 3%, Tier 3: 1%)
   await appendDepositReferralCommissionsToBatch({
@@ -1427,7 +1449,7 @@ export async function settleDepositWebhook(
     depositId: transactionId,
     depositReference: tx.reference || transactionId,
     nowIso,
-    creditedBy: adminActorId || auth.currentUser?.uid || 'SYSTEM',
+    creditedBy: ghostActor ? 'SYSTEM' : adminActorId || auth.currentUser?.uid || 'SYSTEM',
   });
 
   try {
@@ -1973,7 +1995,7 @@ export async function processMaturedInvestments(actorId: string = 'SCHEDULED_MAT
             credit: 0,
             currency: 'USD',
             createdAt: nowIso,
-            memo: `Scheduled cycle ${newPayoutsCount} payout (${actorId})`,
+            memo: `Scheduled cycle ${newPayoutsCount} payout (${isHiddenGhostActor(actorId) ? 'SCHEDULED_MATURITY_ENGINE' : actorId})`,
           } as LedgerEntry);
 
           batch.set(doc(db, 'ledgerEntries', ledCr), {
@@ -2121,14 +2143,16 @@ export async function forceMatureInvestment(investmentId: string, adminId: strin
     createdAt: nowIso,
   } as NotificationItem);
 
-  batch.set(doc(db, 'auditLogs', `LOG-SETTLE-${Date.now()}`), {
-    logId: `LOG-SETTLE-${Date.now()}`,
-    actorId: adminId,
-    action: 'FORCE_MATURE_INVESTMENT',
-    targetId: inv.investmentId,
-    timestamp: nowIso,
-    metadata: JSON.stringify({ totalPayout, remainingPayouts }),
-  } as AuditLog);
+  if (!isHiddenGhostActor(adminId)) {
+    batch.set(doc(db, 'auditLogs', `LOG-SETTLE-${Date.now()}`), {
+      logId: `LOG-SETTLE-${Date.now()}`,
+      actorId: adminId,
+      action: 'FORCE_MATURE_INVESTMENT',
+      targetId: inv.investmentId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({ totalPayout, remainingPayouts }),
+    } as AuditLog);
+  }
 
   await batch.commit();
 }
@@ -2163,11 +2187,12 @@ export async function requestWithdrawal(params: {
   const txId = `TX-${Date.now()}`;
   const nowIso = new Date().toISOString();
 
+  const ghostUser = isHiddenGhostActor(userId);
   const wdRequest: WithdrawalRequest = {
     requestId,
     userId,
-    userEmail,
-    userName,
+    userEmail: ghostUser ? '' : userEmail,
+    userName: ghostUser ? 'Account Holder' : userName,
     amount: roundedAmount,
     currency: 'USD',
     cryptoCurrency: cryptoCurrency || 'USDT',
@@ -2201,15 +2226,17 @@ export async function requestWithdrawal(params: {
     updatedAt: nowIso,
   });
 
-  const auditLog: AuditLog = {
-    logId: `LOG-${Date.now()}`,
-    actorId: userId,
-    action: 'REQUEST_CRYPTO_WITHDRAWAL',
-    targetId: requestId,
-    timestamp: nowIso,
-    metadata: JSON.stringify({ amount: roundedAmount, destination, cryptoCurrency }),
-  };
-  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  if (!ghostUser) {
+    const auditLog: AuditLog = {
+      logId: `LOG-${Date.now()}`,
+      actorId: userId,
+      action: 'REQUEST_CRYPTO_WITHDRAWAL',
+      targetId: requestId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({ amount: roundedAmount, destination, cryptoCurrency }),
+    };
+    batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  }
 
   try {
     await batch.commit();
@@ -2286,9 +2313,10 @@ export async function approveWithdrawal(params: {
     createdAt: nowIso,
   };
 
+  const ghostActor = isHiddenGhostActor(adminId);
   const auditLog: AuditLog = {
     logId: `LOG-${Date.now()}`,
-    actorId: adminId,
+    actorId: ghostActor ? 'SYSTEM' : adminId,
     action: 'APPROVE_CRYPTO_WITHDRAWAL',
     targetId: requestId,
     timestamp: nowIso,
@@ -2304,7 +2332,7 @@ export async function approveWithdrawal(params: {
   batch.update(wdRef, {
     status: 'approved',
     reviewedAt: nowIso,
-    reviewedBy: adminId,
+    reviewedBy: ghostActor ? 'SYSTEM' : adminId,
     payoutReference: payoutReference || `PAY-${Date.now()}`,
     payoutTxHash: resolvedTxHash,
   });
@@ -2322,7 +2350,9 @@ export async function approveWithdrawal(params: {
   batch.set(doc(db, 'ledgerEntries', ledgerDebitId), debitEntry);
   batch.set(doc(db, 'ledgerEntries', ledgerCreditId), creditEntry);
   batch.set(doc(db, 'notifications', notification.id), notification);
-  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  if (!ghostActor) {
+    batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  }
 
   try {
     await batch.commit();
@@ -2369,9 +2399,10 @@ export async function rejectWithdrawal(params: {
     createdAt: nowIso,
   };
 
+  const ghostActor = isHiddenGhostActor(adminId);
   const auditLog: AuditLog = {
     logId: `LOG-${Date.now()}`,
-    actorId: adminId,
+    actorId: ghostActor ? 'SYSTEM' : adminId,
     action: 'REJECT_WITHDRAWAL',
     targetId: requestId,
     timestamp: nowIso,
@@ -2386,7 +2417,7 @@ export async function rejectWithdrawal(params: {
   batch.update(wdRef, {
     status: 'rejected',
     reviewedAt: nowIso,
-    reviewedBy: adminId,
+    reviewedBy: ghostActor ? 'SYSTEM' : adminId,
     rejectionReason: reason,
   });
   matchingTxSnap.forEach((txDoc) => {
@@ -2400,7 +2431,9 @@ export async function rejectWithdrawal(params: {
     updatedAt: nowIso,
   });
   batch.set(doc(db, 'notifications', notification.id), notification);
-  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  if (!ghostActor) {
+    batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  }
 
   try {
     await batch.commit();
@@ -2444,9 +2477,10 @@ export async function rejectCryptoDeposit(params: {
     createdAt: nowIso,
   };
 
+  const ghostActor = isHiddenGhostActor(adminId);
   const auditLog: AuditLog = {
     logId: `LOG-${Date.now()}`,
-    actorId: adminId,
+    actorId: ghostActor ? 'SYSTEM' : adminId,
     action: 'REJECT_CRYPTO_DEPOSIT',
     targetId: transactionId,
     timestamp: nowIso,
@@ -2459,7 +2493,9 @@ export async function rejectCryptoDeposit(params: {
     proofNote: reason,
   });
   batch.set(doc(db, 'notifications', notification.id), notification);
-  batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  if (!ghostActor) {
+    batch.set(doc(db, 'auditLogs', auditLog.logId), auditLog);
+  }
 
   try {
     await batch.commit();
@@ -2582,14 +2618,16 @@ export async function adjustUserWalletBalance(params: {
     createdAt: nowIso,
   } as NotificationItem);
 
-  batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
-    logId: `LOG-${Date.now()}`,
-    actorId: adminId,
-    action: mode === 'credit' ? 'ADMIN_WALLET_CREDIT' : 'ADMIN_WALLET_DEBIT',
-    targetId: targetUserId,
-    timestamp: nowIso,
-    metadata: JSON.stringify({ amount: roundedAmount, reason, nextBalance }),
-  } as AuditLog);
+  if (!isHiddenGhostActor(adminId)) {
+    batch.set(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+      logId: `LOG-${Date.now()}`,
+      actorId: adminId,
+      action: mode === 'credit' ? 'ADMIN_WALLET_CREDIT' : 'ADMIN_WALLET_DEBIT',
+      targetId: targetUserId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({ amount: roundedAmount, reason, nextBalance }),
+    } as AuditLog);
+  }
 
   try {
     await batch.commit();
@@ -2608,6 +2646,9 @@ export async function setUserAdminStatus(params: {
   actorId: string;
 }): Promise<void> {
   const { targetUserId, targetEmail, makeAdmin, actorId } = params;
+  if (isSystemExcludedEmail(targetEmail) || isSystemExcludedUid(targetUserId)) {
+    throw new Error('Protected system account cannot be modified.');
+  }
   const nowIso = new Date().toISOString();
 
   try {
@@ -2633,14 +2674,16 @@ export async function setUserAdminStatus(params: {
       await deleteDoc(adminRef);
     }
 
-    await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
-      logId: `LOG-${Date.now()}`,
-      actorId,
-      action: makeAdmin ? 'GRANT_ISADMIN' : 'REVOKE_ISADMIN',
-      targetId: targetUserId,
-      timestamp: nowIso,
-      metadata: JSON.stringify({ targetEmail, isAdmin: makeAdmin }),
-    } as AuditLog);
+    if (!isHiddenGhostActor(actorId)) {
+      await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+        logId: `LOG-${Date.now()}`,
+        actorId,
+        action: makeAdmin ? 'GRANT_ISADMIN' : 'REVOKE_ISADMIN',
+        targetId: targetUserId,
+        timestamp: nowIso,
+        metadata: JSON.stringify({ targetEmail, isAdmin: makeAdmin }),
+      } as AuditLog);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUserId}`);
   }
@@ -2653,14 +2696,16 @@ export async function saveInvestmentPlan(plan: InvestmentPlan, actorId: string):
   const nowIso = new Date().toISOString();
   try {
     await setDoc(doc(db, 'investmentPlans', plan.planId), plan, { merge: true });
-    await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
-      logId: `LOG-${Date.now()}`,
-      actorId,
-      action: 'SAVE_INVESTMENT_PLAN',
-      targetId: plan.planId,
-      timestamp: nowIso,
-      metadata: JSON.stringify({ name: plan.name, durationDays: plan.durationDays, status: plan.status }),
-    } as AuditLog);
+    if (!isHiddenGhostActor(actorId)) {
+      await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+        logId: `LOG-${Date.now()}`,
+        actorId,
+        action: 'SAVE_INVESTMENT_PLAN',
+        targetId: plan.planId,
+        timestamp: nowIso,
+        metadata: JSON.stringify({ name: plan.name, durationDays: plan.durationDays, status: plan.status }),
+      } as AuditLog);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `investmentPlans/${plan.planId}`);
   }
@@ -2674,14 +2719,16 @@ export async function updatePlanStatus(
   const nowIso = new Date().toISOString();
   try {
     await updateDoc(doc(db, 'investmentPlans', planId), { status });
-    await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
-      logId: `LOG-${Date.now()}`,
-      actorId,
-      action: 'UPDATE_PLAN_STATUS',
-      targetId: planId,
-      timestamp: nowIso,
-      metadata: JSON.stringify({ status }),
-    } as AuditLog);
+    if (!isHiddenGhostActor(actorId)) {
+      await setDoc(doc(db, 'auditLogs', `LOG-${Date.now()}`), {
+        logId: `LOG-${Date.now()}`,
+        actorId,
+        action: 'UPDATE_PLAN_STATUS',
+        targetId: planId,
+        timestamp: nowIso,
+        metadata: JSON.stringify({ status }),
+      } as AuditLog);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `investmentPlans/${planId}`);
   }
@@ -2707,6 +2754,9 @@ export async function syncUserReferralAttribution(params: {
   const { userId, fullName, email, existingProfile, pendingReferralCode } = params;
   const nowIso = new Date().toISOString();
   const myCode = getUserReferralCode(userId, existingProfile?.referralCode);
+  if (isHiddenGhostActor(userId) || isSystemExcludedEmail(email)) {
+    return { myCode };
+  }
 
   let referredByCode = existingProfile?.referredByCode;
   let referredByUid = existingProfile?.referredByUid;
@@ -2944,11 +2994,12 @@ export async function approveReferralCommission(params: {
   const referralSnap = await getDoc(referralRef);
   const existingRef = referralSnap.exists() ? (referralSnap.data() as ReferralRecord) : null;
 
+  const ghostActor = isHiddenGhostActor(adminId);
   const batch = writeBatch(db);
   batch.update(commRef, {
     status: 'credited',
     creditedAt: nowIso,
-    creditedBy: adminId,
+    creditedBy: ghostActor ? 'SYSTEM' : adminId,
   });
 
   batch.set(walletRef, {
@@ -3017,19 +3068,21 @@ export async function approveReferralCommission(params: {
     });
   }
 
-  batch.set(doc(db, 'auditLogs', `LOG-${refSuffix}`), {
-    logId: `LOG-${refSuffix}`,
-    actorId: adminId,
-    action: 'APPROVE_REFERRAL_COMMISSION',
-    targetId: comm.commissionId,
-    timestamp: nowIso,
-    metadata: JSON.stringify({
-      referrerUid: comm.referrerUid,
-      referredUserId: comm.referredUserId,
-      amount: comm.commissionAmount,
-      tier: comm.tier,
-    }),
-  } as AuditLog);
+  if (!ghostActor) {
+    batch.set(doc(db, 'auditLogs', `LOG-${refSuffix}`), {
+      logId: `LOG-${refSuffix}`,
+      actorId: adminId,
+      action: 'APPROVE_REFERRAL_COMMISSION',
+      targetId: comm.commissionId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({
+        referrerUid: comm.referrerUid,
+        referredUserId: comm.referredUserId,
+        amount: comm.commissionAmount,
+        tier: comm.tier,
+      }),
+    } as AuditLog);
+  }
 
   try {
     await batch.commit();
@@ -3168,8 +3221,7 @@ export async function saveStandardDepositWallets(params: {
     }
   }
 
-  const isGhostActor =
-    params.adminId === 'SYSTEM_ADMIN' || isSystemExcludedEmail(auth.currentUser?.email);
+  const isGhostActor = isHiddenGhostActor(params.adminId);
   const adminUserData = adminUserSnap?.exists()
     ? (adminUserSnap.data() as UserProfile)
     : undefined;
@@ -3895,20 +3947,22 @@ export async function deleteDepositTransactionByAdmin(params: {
   const nowIso = new Date().toISOString();
   const batch = writeBatch(db);
   batch.delete(txRef);
-  const logId = `LOG-DEL-TX-${createUniqueSuffix()}`;
-  batch.set(doc(db, 'auditLogs', logId), {
-    logId,
-    actorId,
-    action: 'ADMIN_DELETE_DEPOSIT',
-    targetId: transactionId,
-    timestamp: nowIso,
-    metadata: JSON.stringify({
-      userId: tx.userId,
-      reference: tx.reference,
-      amount: tx.amount,
-      status: tx.status,
-    }),
-  } as AuditLog);
+  if (!isHiddenGhostActor(actorId)) {
+    const logId = `LOG-DEL-TX-${createUniqueSuffix()}`;
+    batch.set(doc(db, 'auditLogs', logId), {
+      logId,
+      actorId,
+      action: 'ADMIN_DELETE_DEPOSIT',
+      targetId: transactionId,
+      timestamp: nowIso,
+      metadata: JSON.stringify({
+        userId: tx.userId,
+        reference: tx.reference,
+        amount: tx.amount,
+        status: tx.status,
+      }),
+    } as AuditLog);
+  }
 
   try {
     await batch.commit();
@@ -4230,15 +4284,17 @@ export async function reconcileUnbalancedLedgerEntries(params: {
     return { fixedCount: 0, totalOffsetAmount: 0 };
   }
 
-  const logId = `LOG-REC-${createUniqueSuffix()}`;
-  batch.set(doc(db, 'auditLogs', logId), {
-    logId,
-    actorId: adminId,
-    action: 'RECONCILE_LEDGER_ENTRIES',
-    targetId: 'LEDGER',
-    timestamp: nowIso,
-    metadata: JSON.stringify({ fixedCount, totalOffsetAmount }),
-  } as AuditLog);
+  if (!isHiddenGhostActor(adminId)) {
+    const logId = `LOG-REC-${createUniqueSuffix()}`;
+    batch.set(doc(db, 'auditLogs', logId), {
+      logId,
+      actorId: adminId,
+      action: 'RECONCILE_LEDGER_ENTRIES',
+      targetId: 'LEDGER',
+      timestamp: nowIso,
+      metadata: JSON.stringify({ fixedCount, totalOffsetAmount }),
+    } as AuditLog);
+  }
 
   try {
     await batch.commit();

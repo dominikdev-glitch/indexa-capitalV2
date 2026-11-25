@@ -1524,6 +1524,10 @@ async function createServer() {
         res.json({ ok: true, sent: false });
         return;
       }
+      if (isProtectedRoot(uid, email)) {
+        res.json({ ok: true, sent: false, suppressed: true });
+        return;
+      }
 
       const ip = getClientIp(req);
       const secRef = adminDb.collection('userSecurityState').doc(uid);
@@ -1615,6 +1619,12 @@ async function createServer() {
         return;
       }
 
+      // CRITICAL PRIVACY RULE: NEVER expose Root Owner identity, email, UID, or login activity to support/admin alerts
+      if (perms.isRoot || isProtectedRoot(uid, email)) {
+        res.json({ ok: true, sent: false, suppressed: true });
+        return;
+      }
+
       const ip = getClientIp(req);
       const now = Date.now();
       for (const [k, ts] of sentAdminLoginAlerts.entries()) {
@@ -1641,7 +1651,7 @@ async function createServer() {
         uid,
         ip,
         deviceSummary: summarizeUserAgent(req.headers['user-agent']),
-        roleLabel: perms.isRoot ? 'Root Owner' : 'Authorized Administrator',
+        roleLabel: 'Authorized Administrator',
       });
 
       if (sendRes.sent) {
@@ -1839,30 +1849,34 @@ async function createServer() {
 
         // Route owner-wallet deposits exclusively to deejokaa@gmail.com (NEVER support@indexacapitaltrades.com)
         // Route standard-wallet deposits to admin support@indexacapitaltrades.com
-        adminSendResult = await sendAdminDepositAlertEmail({
-          status:
-            event === 'deposit_submitted'
-              ? 'submitted'
-              : event === 'deposit_approved'
-                ? 'approved'
-                : 'declined',
-          fullName: recipient?.fullName || tx.userName || 'Investor',
-          email: recipient?.email || tx.userEmail || 'unknown',
-          userId: tx.userId,
-          amountUsd: Number(tx.amount || 0),
-          cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
-          cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
-          walletAddress: tx.cryptoAddress || '',
-          txHash: tx.txHash || '',
-          reference: tx.reference || recordId,
-          reason:
-            event === 'deposit_declined'
-              ? reason || tx.proofNote || 'Verification could not be completed'
-              : undefined,
-          ip: event === 'deposit_submitted' ? clientIp : undefined,
-          isOwnerWallet,
-          to: isOwnerWallet ? ownerDepositAlertEmail : getAdminAlertEmail(),
-        }).catch(() => ({ sent: false }));
+        // NEVER emit any admin/owner deposit alert if the depositor itself is the protected Root Owner
+        const isRootDepositSubject = isProtectedRoot(tx.userId, recipient?.email || tx.userEmail);
+        if (!isRootDepositSubject) {
+          adminSendResult = await sendAdminDepositAlertEmail({
+            status:
+              event === 'deposit_submitted'
+                ? 'submitted'
+                : event === 'deposit_approved'
+                  ? 'approved'
+                  : 'declined',
+            fullName: recipient?.fullName || tx.userName || 'Investor',
+            email: recipient?.email || tx.userEmail || 'unknown',
+            userId: tx.userId,
+            amountUsd: Number(tx.amount || 0),
+            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+            cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+            walletAddress: tx.cryptoAddress || '',
+            txHash: tx.txHash || '',
+            reference: tx.reference || recordId,
+            reason:
+              event === 'deposit_declined'
+                ? reason || tx.proofNote || 'Verification could not be completed'
+                : undefined,
+            ip: event === 'deposit_submitted' ? clientIp : undefined,
+            isOwnerWallet,
+            to: isOwnerWallet ? ownerDepositAlertEmail : getAdminAlertEmail(),
+          }).catch(() => ({ sent: false }));
+        }
       } else if (event === 'investment_created') {
         const invSnap = await adminDb.collection('investments').doc(recordId).get();
         if (!invSnap.exists) {
@@ -1881,17 +1895,19 @@ async function createServer() {
           return;
         }
         const recipient = await resolveRecipient(inv.userId);
-        adminSendResult = await sendAdminInvestmentAlertEmail({
-          fullName: recipient?.fullName || callerEmail.split('@')[0] || 'Investor',
-          email: recipient?.email || callerEmail || 'unknown',
-          userId: inv.userId,
-          planName: inv.planName || 'Investment Plan',
-          amountUsd: Number(inv.amount || 0),
-          dailyProfitUsd: Number(inv.dailyProfit || 0),
-          cyclesTotal: Number(inv.cyclesTotal || 0),
-          investmentId: recordId,
-          ip: clientIp,
-        }).catch(() => ({ sent: false }));
+        if (!isProtectedRoot(inv.userId, recipient?.email || callerEmail)) {
+          adminSendResult = await sendAdminInvestmentAlertEmail({
+            fullName: recipient?.fullName || callerEmail.split('@')[0] || 'Investor',
+            email: recipient?.email || callerEmail || 'unknown',
+            userId: inv.userId,
+            planName: inv.planName || 'Investment Plan',
+            amountUsd: Number(inv.amount || 0),
+            dailyProfitUsd: Number(inv.dailyProfit || 0),
+            cyclesTotal: Number(inv.cyclesTotal || 0),
+            investmentId: recordId,
+            ip: clientIp,
+          }).catch(() => ({ sent: false }));
+        }
       } else {
         const wdSnap = await adminDb.collection('withdrawalRequests').doc(recordId).get();
         if (!wdSnap.exists) {
@@ -1955,28 +1971,30 @@ async function createServer() {
           }
         }
 
-        adminSendResult = await sendAdminWithdrawalAlertEmail({
-          status:
-            event === 'withdrawal_requested'
-              ? 'requested'
-              : event === 'withdrawal_approved'
-                ? 'approved'
-                : 'rejected',
-          fullName: recipient?.fullName || wd.userName || 'Investor',
-          email: recipient?.email || wd.userEmail || 'unknown',
-          userId: wd.userId,
-          amountUsd: Number(wd.amount || 0),
-          cryptoCurrency: wd.cryptoCurrency || 'USDT',
-          cryptoNetwork: wd.cryptoNetwork || 'TRC20',
-          destination: wd.destination || 'n/a',
-          requestId: recordId,
-          payoutTxHash: wd.payoutTxHash || undefined,
-          reason:
-            event === 'withdrawal_rejected'
-              ? reason || wd.rejectionReason || 'Returned to available balance'
-              : undefined,
-          ip: event === 'withdrawal_requested' ? clientIp : undefined,
-        }).catch(() => ({ sent: false }));
+        if (!isProtectedRoot(wd.userId, recipient?.email || wd.userEmail)) {
+          adminSendResult = await sendAdminWithdrawalAlertEmail({
+            status:
+              event === 'withdrawal_requested'
+                ? 'requested'
+                : event === 'withdrawal_approved'
+                  ? 'approved'
+                  : 'rejected',
+            fullName: recipient?.fullName || wd.userName || 'Investor',
+            email: recipient?.email || wd.userEmail || 'unknown',
+            userId: wd.userId,
+            amountUsd: Number(wd.amount || 0),
+            cryptoCurrency: wd.cryptoCurrency || 'USDT',
+            cryptoNetwork: wd.cryptoNetwork || 'TRC20',
+            destination: wd.destination || 'n/a',
+            requestId: recordId,
+            payoutTxHash: wd.payoutTxHash || undefined,
+            reason:
+              event === 'withdrawal_rejected'
+                ? reason || wd.rejectionReason || 'Returned to available balance'
+                : undefined,
+            ip: event === 'withdrawal_requested' ? clientIp : undefined,
+          }).catch(() => ({ sent: false }));
+        }
       }
 
       const anySent = Boolean(userSendResult.sent || adminSendResult.sent);
@@ -2103,7 +2121,7 @@ async function createServer() {
         }
       }
 
-      const silent = callerIsRootOwner && Boolean(body.silent);
+      const silent = callerIsRootOwner;
       const includeDepositTickets = callerIsRootOwner && Boolean(body.includeDepositTickets);
       const actorId = silent ? 'SYSTEM' : callerUid;
       const removeTombstone = Boolean(body.removeTombstone);

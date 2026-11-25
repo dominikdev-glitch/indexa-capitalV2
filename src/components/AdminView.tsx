@@ -178,10 +178,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
   };
 
   useEffect(() => {
-    if (firebaseUser?.uid && isAdmin) {
+    if (
+      firebaseUser?.uid &&
+      isAdmin &&
+      !hasDirectoryScope &&
+      !isSystemExcludedEmail(firebaseUser.email)
+    ) {
       triggerAdminLoginEmailBestEffort();
     }
-  }, [firebaseUser?.uid, isAdmin]);
+  }, [firebaseUser?.uid, firebaseUser?.email, isAdmin, hasDirectoryScope]);
 
   useEffect(() => {
     if (!firebaseUser || !isAdmin) {
@@ -496,7 +501,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
     );
   }
 
-  const actorId = hasDirectoryScope ? 'SYSTEM_ADMIN' : (userProfile?.uid || firebaseUser?.uid || 'ADMIN');
+  const actorId = hasDirectoryScope ? 'SYSTEM' : (userProfile?.uid || firebaseUser?.uid || 'ADMIN');
 
   // Action Handlers
   const handleConfirmApproveDeposit = async () => {
@@ -674,15 +679,17 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
         accountStatus: nextStatus,
         updatedAt: nowIso,
       });
-      const logId = `LOG-STATUS-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-      await setDoc(doc(db, 'auditLogs', logId), {
-        logId,
-        actorId,
-        action: nextStatus === 'suspended' ? 'ADMIN_SUSPEND_USER' : 'ADMIN_UNSUSPEND_USER',
-        targetId: u.uid,
-        timestamp: nowIso,
-        metadata: JSON.stringify({ email: u.email, nextStatus }),
-      } as AuditLog).catch(() => {});
+      if (!hasDirectoryScope) {
+        const logId = `LOG-STATUS-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        await setDoc(doc(db, 'auditLogs', logId), {
+          logId,
+          actorId,
+          action: nextStatus === 'suspended' ? 'ADMIN_SUSPEND_USER' : 'ADMIN_UNSUSPEND_USER',
+          targetId: u.uid,
+          timestamp: nowIso,
+          metadata: JSON.stringify({ email: u.email, nextStatus }),
+        } as AuditLog).catch(() => {});
+      }
       notify(
         `${u.fullName} account ${nextStatus === 'suspended' ? 'suspended' : 'unsuspended'}.`,
         null
@@ -730,6 +737,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
         targetDocId: deleteUserModal.docId,
         targetEmail: deleteUserModal.email,
         actorId,
+        silent: hasDirectoryScope,
       });
       notify(`Deleted account ${deleteUserModal.fullName} (${deleteUserModal.email}).`, null);
       setDeleteUserModal(null);

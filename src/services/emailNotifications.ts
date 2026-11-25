@@ -1,4 +1,5 @@
 import { auth } from '../firebase/config.ts';
+import { isSystemExcludedEmail } from '../utils/referral.ts';
 
 const DEVICE_ID_STORAGE_KEY = 'indexa_device_id';
 let memoryDeviceId = '';
@@ -228,7 +229,7 @@ export function triggerAdminLoginEmailBestEffort(): void {
   const run = async () => {
     try {
       const user = auth.currentUser;
-      if (!user) return;
+      if (!user || isSystemExcludedEmail(user.email)) return;
       const sessionKey = `${ADMIN_LOGIN_ALERT_KEY_PREFIX}${user.uid}`;
       try {
         if (sessionStorage.getItem(sessionKey) === '1') return;
