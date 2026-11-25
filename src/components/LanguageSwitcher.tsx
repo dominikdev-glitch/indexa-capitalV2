@@ -3,8 +3,10 @@ import { Globe, ChevronDown, Check, Search, Loader2 } from 'lucide-react';
 import { useTranslation } from '../context/TranslationContext.tsx';
 
 interface LanguageSwitcherProps {
-  variant?: 'compact' | 'full';
-  align?: 'left' | 'right';
+  variant?: 'compact' | 'labeled' | 'full';
+  align?: 'left' | 'right' | 'center';
+  direction?: 'down' | 'up';
+  compactOnMobile?: boolean;
   className?: string;
   onSelectComplete?: () => void;
 }
@@ -12,6 +14,8 @@ interface LanguageSwitcherProps {
 export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
   variant = 'compact',
   align = 'right',
+  direction = 'down',
+  compactOnMobile = false,
   className = '',
   onSelectComplete,
 }) => {
@@ -59,6 +63,9 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
     onSelectComplete?.();
   };
 
+  const labeledText =
+    currentLanguage.code === 'en' ? 'Select Language' : currentLanguage.nativeName;
+
   return (
     <div
       ref={rootRef}
@@ -70,7 +77,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          aria-label="Translate website language"
+          aria-label="Select Language"
           title={`Language: ${currentLanguage.name}`}
           className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-[#121216] hover:bg-[#1B1B22] border border-[#24242C] hover:border-[#363642] text-xs font-medium text-[#E4E4E7] hover:text-white transition cursor-pointer shrink-0 active:scale-95"
         >
@@ -84,6 +91,30 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
           </span>
           <ChevronDown
             className={`w-3 h-3 text-[#8E8E93] transition-transform ${open ? 'rotate-180' : ''}`}
+          />
+        </button>
+      ) : variant === 'labeled' ? (
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-label="Select Language"
+          title={`Language: ${currentLanguage.name}`}
+          className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-[#121216] hover:bg-[#1B1B22] border border-[#262630] hover:border-[#3A3A46] text-xs font-medium text-[#E4E4E7] hover:text-white transition cursor-pointer shrink-0 active:scale-95 whitespace-nowrap"
+        >
+          {isTranslating ? (
+            <Loader2 className="w-3.5 h-3.5 text-[#4ADE80] animate-spin shrink-0" />
+          ) : (
+            <Globe className="w-3.5 h-3.5 text-[#4ADE80] shrink-0" />
+          )}
+          <span className={compactOnMobile ? 'hidden sm:inline' : 'inline'}>
+            {labeledText}
+          </span>
+          <span className="font-mono text-[10px] font-semibold text-[#8E8E93] bg-[#1A1A22] px-1.5 py-0.5 rounded-md">
+            {currentLanguage.shortCode}
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-[#8E8E93] transition-transform ${open ? 'rotate-180' : ''}`}
           />
         </button>
       ) : (
@@ -100,7 +131,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
               <Globe className="w-4 h-4 text-[#4ADE80] shrink-0" />
             )}
             <span className="truncate">
-              {currentLanguage.nativeName}
+              {currentLanguage.code === 'en' ? 'Select Language · English' : currentLanguage.nativeName}
               <span className="text-[#8E8E93] ml-1.5">({currentLanguage.shortCode})</span>
             </span>
           </span>
@@ -112,8 +143,14 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
 
       {open && (
         <div
-          className={`absolute z-[90] mt-2 w-64 sm:w-72 rounded-2xl bg-[#121215] border border-[#27272F] shadow-2xl shadow-black/80 overflow-hidden ${
-            align === 'left' ? 'left-0' : 'right-0'
+          className={`absolute z-[90] w-64 sm:w-72 rounded-2xl bg-[#121215] border border-[#27272F] shadow-2xl shadow-black/80 overflow-hidden ${
+            direction === 'up' ? 'bottom-full mb-2' : 'mt-2'
+          } ${
+            align === 'left'
+              ? 'left-0'
+              : align === 'center'
+                ? 'left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-0'
+                : 'right-0'
           }`}
         >
           <div className="p-2.5 border-b border-[#1E1E24] bg-[#0E0E11]">

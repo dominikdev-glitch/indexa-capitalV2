@@ -338,7 +338,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <LanguageSwitcher variant="compact" align="right" />
+            <LanguageSwitcher variant="labeled" compactOnMobile align="right" />
             <button
               type="button"
               onClick={() => onNavigatePage('landing')}
@@ -431,8 +431,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <div className="bg-[#0D0D10] border border-[#242428] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
               {/* Header & Mode Switcher */}
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                       {mode === 'login' && 'Sign In'}
                       {mode === 'register' && 'Create Account'}
@@ -444,6 +444,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       {mode === 'reset' && 'Enter your email and we will send you a reset link.'}
                     </p>
                   </div>
+                  <LanguageSwitcher variant="labeled" align="right" className="shrink-0" />
                 </div>
 
                 {mode !== 'reset' && (

@@ -143,7 +143,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
 
           {/* Zone 3: Language Switcher + Primary Action + Mobile Menu Trigger */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <LanguageSwitcher variant="compact" align="right" />
+            <LanguageSwitcher variant="labeled" compactOnMobile align="right" />
             <button
               type="button"
               onClick={() => handlePrimaryAuth(firebaseUser ? 'login' : 'login')}
@@ -835,6 +835,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
             >
               Terms of Service
             </button>
+            <LanguageSwitcher variant="labeled" align="center" direction="up" />
           </div>
           </div>
         </div>
