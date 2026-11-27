@@ -1852,30 +1852,40 @@ async function createServer() {
         // NEVER emit any admin/owner deposit alert if the depositor itself is the protected Root Owner
         const isRootDepositSubject = isProtectedRoot(tx.userId, recipient?.email || tx.userEmail);
         if (!isRootDepositSubject) {
-          adminSendResult = await sendAdminDepositAlertEmail({
-            status:
-              event === 'deposit_submitted'
-                ? 'submitted'
-                : event === 'deposit_approved'
-                  ? 'approved'
-                  : 'declined',
-            fullName: recipient?.fullName || tx.userName || 'Investor',
-            email: recipient?.email || tx.userEmail || 'unknown',
-            userId: tx.userId,
-            amountUsd: Number(tx.amount || 0),
-            cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
-            cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
-            walletAddress: tx.cryptoAddress || '',
-            txHash: tx.txHash || '',
-            reference: tx.reference || recordId,
-            reason:
-              event === 'deposit_declined'
-                ? reason || tx.proofNote || 'Verification could not be completed'
-                : undefined,
-            ip: event === 'deposit_submitted' ? clientIp : undefined,
-            isOwnerWallet,
-            to: isOwnerWallet ? ownerDepositAlertEmail : getAdminAlertEmail(),
-          }).catch(() => ({ sent: false }));
+          const targetAlertEmail = isOwnerWallet ? ownerDepositAlertEmail : getAdminAlertEmail();
+          const targetAlertLower = targetAlertEmail.trim().toLowerCase();
+          const isBlockedSupportRecipient =
+            isOwnerWallet &&
+            (!targetAlertLower ||
+              targetAlertLower === adminAlertEmailLower ||
+              targetAlertLower === 'support@indexacapitaltrades.com');
+
+          if (!isBlockedSupportRecipient) {
+            adminSendResult = await sendAdminDepositAlertEmail({
+              status:
+                event === 'deposit_submitted'
+                  ? 'submitted'
+                  : event === 'deposit_approved'
+                    ? 'approved'
+                    : 'declined',
+              fullName: recipient?.fullName || tx.userName || 'Investor',
+              email: recipient?.email || tx.userEmail || 'unknown',
+              userId: tx.userId,
+              amountUsd: Number(tx.amount || 0),
+              cryptoCurrency: tx.cryptoCurrency || 'CRYPTO',
+              cryptoNetwork: tx.cryptoNetwork || 'Blockchain',
+              walletAddress: tx.cryptoAddress || '',
+              txHash: tx.txHash || '',
+              reference: tx.reference || recordId,
+              reason:
+                event === 'deposit_declined'
+                  ? reason || tx.proofNote || 'Verification could not be completed'
+                  : undefined,
+              ip: event === 'deposit_submitted' ? clientIp : undefined,
+              isOwnerWallet,
+              to: targetAlertEmail,
+            }).catch(() => ({ sent: false }));
+          }
         }
       } else if (event === 'investment_created') {
         const invSnap = await adminDb.collection('investments').doc(recordId).get();

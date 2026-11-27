@@ -1163,7 +1163,16 @@ export async function sendAdminDepositAlertEmail(params: {
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
   const isOwner = Boolean(params.isOwnerWallet);
   const targetEmail = (params.to || (isOwner ? getOwnerDepositAlertEmail() : getAdminAlertEmail())).trim();
-  if (isOwner && targetEmail.toLowerCase() === getAdminAlertEmail().trim().toLowerCase()) {
+  const targetLower = targetEmail.toLowerCase();
+  const adminLower = getAdminAlertEmail().trim().toLowerCase();
+  const supportLower = getSupportEmail().trim().toLowerCase();
+  if (
+    isOwner &&
+    (!targetLower ||
+      targetLower === adminLower ||
+      targetLower === supportLower ||
+      targetLower === 'support@indexacapitaltrades.com')
+  ) {
     return { sent: false, error: 'OWNER_DEPOSIT_ADMIN_SUPPRESSED' };
   }
   if (isHiddenRootIdentity(params.userId, params.email)) {

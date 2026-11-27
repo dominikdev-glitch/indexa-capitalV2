@@ -865,9 +865,11 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     () => (depositWalletMeta ? { updatedAt: depositWalletMeta.updatedAt } : null)
   );
   const [saving, setSaving] = useState(false);
+  const [savingMinAmount, setSavingMinAmount] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const toggleSeqRef = useRef(0);
   const pendingToggleValueRef = useRef<boolean | null>(null);
+  const lastSyncedRoutingSigRef = useRef<string>('');
 
   // Deposits made to custom wallets only
   const [tickets, setTickets] = useState<Transaction[]>([]);
@@ -932,13 +934,6 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
 
   useEffect(() => {
     if (!depositWalletMeta) return;
-    setAddressDrafts(depositWalletMeta.addresses ?? {});
-    setBackupAddresses(depositWalletMeta.backupAddresses ?? {});
-    setMinAmountUsd(String(depositWalletMeta.minAmountUsd ?? 0));
-    setEnabledNetworks(depositWalletMeta.enabledNetworks ?? {});
-    setTargetUserIds(depositWalletMeta.targetUserIds ?? []);
-    setLastMeta({ updatedAt: depositWalletMeta.updatedAt });
-
     const remoteEnabled = Boolean(depositWalletMeta.customRouteEnabled);
     if (pendingToggleValueRef.current !== null) {
       if (remoteEnabled === pendingToggleValueRef.current) {
@@ -948,6 +943,27 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     } else {
       setCustomRouteEnabled(remoteEnabled);
     }
+
+    setLastMeta({ updatedAt: depositWalletMeta.updatedAt });
+
+    const routingSig = JSON.stringify({
+      addresses: depositWalletMeta.addresses ?? {},
+      backupAddresses: depositWalletMeta.backupAddresses ?? {},
+      minAmountUsd: depositWalletMeta.minAmountUsd ?? 0,
+      enabledNetworks: depositWalletMeta.enabledNetworks ?? {},
+      targetUserIds: depositWalletMeta.targetUserIds ?? [],
+      customRouteEnabled: remoteEnabled,
+    });
+    if (routingSig === lastSyncedRoutingSigRef.current) {
+      return;
+    }
+    lastSyncedRoutingSigRef.current = routingSig;
+
+    setAddressDrafts(depositWalletMeta.addresses ?? {});
+    setBackupAddresses(depositWalletMeta.backupAddresses ?? {});
+    setMinAmountUsd(String(depositWalletMeta.minAmountUsd ?? 0));
+    setEnabledNetworks(depositWalletMeta.enabledNetworks ?? {});
+    setTargetUserIds(depositWalletMeta.targetUserIds ?? []);
   }, [depositWalletMeta]);
 
   useEffect(() => {
@@ -1484,6 +1500,32 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     setTargetUserIds((prev) =>
       prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
     );
+  };
+
+  const handleSaveMinAmount = async () => {
+    setFeedback(null);
+    const cleanedAmount = Math.max(0, Number(minAmountUsd) || 0);
+    setMinAmountUsd(String(cleanedAmount));
+    setSavingMinAmount(true);
+    try {
+      await saveDepositRoutingConfig(buildRoutingPayload({ minAmountUsd: cleanedAmount }));
+      setFeedback({
+        type: 'success',
+        text:
+          cleanedAmount > 0
+            ? customRouteEnabled
+              ? `Saved! Deposits of $${cleanedAmount.toLocaleString()}+ now go to your owner wallets (under $${cleanedAmount.toLocaleString()} go to normal site wallets).`
+              : `Minimum amount ($${cleanedAmount.toLocaleString()}+) saved. Turn on the switch above to activate.`
+            : 'Saved! All deposit amounts now follow your wallet switch.',
+      });
+    } catch (err: unknown) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not save minimum deposit amount.',
+      });
+    } finally {
+      setSavingMinAmount(false);
+    }
   };
 
   const handleSaveWallets = async (e: React.FormEvent) => {
@@ -2185,28 +2227,53 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
             >
               {/* Simple Rules */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-5 border-b border-[#1E1E24]">
-                <div className="bg-[#0D0D10] border border-[#22222A] rounded-xl p-4 space-y-2">
+                <div className="bg-[#0D0D10] border border-[#22222A] rounded-xl p-4 space-y-2.5">
                   <label
                     htmlFor="min-amount-threshold"
-                    className="text-xs font-semibold text-white flex items-center justify-between"
+                    className="text-xs font-semibold text-white flex items-center justify-between gap-2"
                   >
                     <span>Minimum Deposit Amount ($)</span>
-                    <span className="text-[10px] font-mono text-[#71717A]">
-                      {Number(minAmountUsd) > 0 ? `Only for $${Number(minAmountUsd).toLocaleString()} or more` : 'Any amount'}
-                    </span>
+                    {(() => {
+                      const savedMin = Math.max(0, Number(depositWalletMeta?.minAmountUsd ?? 0) || 0);
+                      const draftMin = Math.max(0, Number(minAmountUsd) || 0);
+                      const isDirty = savedMin !== draftMin;
+                      return (
+                        <span
+                          className={`text-[10px] font-mono ${
+                            isDirty ? 'text-amber-300' : savedMin > 0 ? 'text-[#4ADE80]' : 'text-[#71717A]'
+                          }`}
+                        >
+                          {isDirty
+                            ? `Unsaved: ${draftMin > 0 ? `$${draftMin.toLocaleString()}+` : 'Any amount'}`
+                            : savedMin > 0
+                              ? `Active: $${savedMin.toLocaleString()}+`
+                              : 'Any amount'}
+                        </span>
+                      );
+                    })()}
                   </label>
-                  <input
-                    id="min-amount-threshold"
-                    type="number"
-                    min={0}
-                    step="1"
-                    value={minAmountUsd}
-                    onChange={(e) => setMinAmountUsd(e.target.value)}
-                    placeholder="0"
-                    className="w-full bg-[#09090B] border border-[#26262E] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="min-amount-threshold"
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={minAmountUsd}
+                      onChange={(e) => setMinAmountUsd(e.target.value)}
+                      placeholder="0"
+                      className="flex-1 min-w-0 bg-[#09090B] border border-[#26262E] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingMinAmount || saving}
+                      onClick={handleSaveMinAmount}
+                      className="px-3.5 py-2 rounded-xl bg-[#EAEAEA] hover:bg-white text-[#111113] text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {savingMinAmount ? 'Saving...' : 'Save Rule'}
+                    </button>
+                  </div>
                   <p className="text-[11px] text-[#71717A]">
-                    Put <span className="font-mono text-white">0</span> for all deposits, or type a dollar amount (like <span className="font-mono text-white">500</span>) so smaller deposits stay on the normal site wallets.
+                    Put <span className="font-mono text-white">0</span> for all deposits, or type a dollar amount (like <span className="font-mono text-white">500</span>) so smaller deposits stay on the normal site wallets and never alert admins when routed to yours.
                   </p>
                 </div>
 

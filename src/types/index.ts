@@ -179,6 +179,7 @@ export interface Transaction {
   cryptoAddress?: string;
   txHash?: string;
   proofNote?: string;
+  customRoute?: boolean;
   userName?: string;
   userEmail?: string;
 }

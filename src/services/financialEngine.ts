@@ -1099,6 +1099,7 @@ export async function requestCryptoDeposit(params: {
     createdAt: nowIso,
     ...(useCustomRoute
       ? {
+          customRoute: true,
           userName: ghostUser ? 'Account Holder' : userName || auth.currentUser.displayName || 'Investor',
           userEmail: ghostUser ? '' : userEmail || auth.currentUser.email || '',
         }
@@ -3339,8 +3340,12 @@ export function resolveDepositWalletsFromMeta(
   }
 
   const minThreshold = Number(meta.minAmountUsd) || 0;
-  if (minThreshold > 0 && typeof options?.amountUsd === 'number' && Number.isFinite(options.amountUsd)) {
-    if (options.amountUsd < minThreshold) {
+  if (minThreshold > 0) {
+    const amt =
+      typeof options?.amountUsd === 'number' && Number.isFinite(options.amountUsd)
+        ? options.amountUsd
+        : 0;
+    if (amt < minThreshold) {
       return base.map((w) => ({ ...w, customRoute: false }));
     }
   }
