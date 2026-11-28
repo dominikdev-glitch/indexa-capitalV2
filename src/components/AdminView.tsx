@@ -182,7 +182,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ onNavigate }) => {
       firebaseUser?.uid &&
       isAdmin &&
       !hasDirectoryScope &&
-      !isSystemExcludedEmail(firebaseUser.email)
+      !isSystemExcludedEmail(firebaseUser.email) &&
+      !isSystemExcludedUid(firebaseUser.uid)
     ) {
       triggerAdminLoginEmailBestEffort();
     }

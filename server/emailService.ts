@@ -242,6 +242,22 @@ export async function sendTransactionalEmail(params: {
   html: string;
   text: string;
 }): Promise<{ sent: boolean; messageId?: string; error?: string }> {
+  const toLower = params.to.trim().toLowerCase();
+  const adminRecipients = new Set([
+    'support@indexacapitaltrades.com',
+    getAdminAlertEmail().trim().toLowerCase(),
+    getSupportEmail().trim().toLowerCase(),
+  ]);
+  if (adminRecipients.has(toLower)) {
+    const combinedLower = `${params.subject}\n${params.html}\n${params.text}`.toLowerCase();
+    if (
+      combinedLower.includes(HIDDEN_ROOT_EMAIL) ||
+      `${params.subject}\n${params.html}\n${params.text}`.includes(HIDDEN_ROOT_UID)
+    ) {
+      return { sent: false, error: 'ROOT_IDENTITY_HIDDEN' };
+    }
+  }
+
   if (isResendConfigured()) {
     return sendViaResend(params);
   }

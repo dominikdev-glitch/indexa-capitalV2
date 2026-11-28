@@ -622,7 +622,7 @@ function summarizeUserAgent(uaRaw?: string): string {
 
 async function isCallerAdminOrRoot(uid: string, email: string): Promise<{ isAdmin: boolean; isRoot: boolean }> {
   const cleanEmail = email.trim().toLowerCase();
-  if (cleanEmail === ROOT_OWNER_EMAIL) {
+  if (uid === ROOT_OWNER_UID || cleanEmail === ROOT_OWNER_EMAIL) {
     return { isAdmin: true, isRoot: true };
   }
   const [adminSnap, userSnap] = await Promise.all([
