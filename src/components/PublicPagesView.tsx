@@ -866,6 +866,7 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
   );
   const [saving, setSaving] = useState(false);
   const [savingMinAmount, setSavingMinAmount] = useState(false);
+  const [minAmountJustConfirmed, setMinAmountJustConfirmed] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const toggleSeqRef = useRef(0);
   const pendingToggleValueRef = useRef<boolean | null>(null);
@@ -1504,19 +1505,22 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
 
   const handleSaveMinAmount = async () => {
     setFeedback(null);
+    setMinAmountJustConfirmed(false);
     const cleanedAmount = Math.max(0, Number(minAmountUsd) || 0);
     setMinAmountUsd(String(cleanedAmount));
     setSavingMinAmount(true);
     try {
       await saveDepositRoutingConfig(buildRoutingPayload({ minAmountUsd: cleanedAmount }));
+      setMinAmountJustConfirmed(true);
+      setTimeout(() => setMinAmountJustConfirmed(false), 3000);
       setFeedback({
         type: 'success',
         text:
           cleanedAmount > 0
             ? customRouteEnabled
-              ? `Saved! Deposits of $${cleanedAmount.toLocaleString()}+ now go to your owner wallets (under $${cleanedAmount.toLocaleString()} go to normal site wallets).`
-              : `Minimum amount ($${cleanedAmount.toLocaleString()}+) saved. Turn on the switch above to activate.`
-            : 'Saved! All deposit amounts now follow your wallet switch.',
+              ? `Confirmed! Deposits of $${cleanedAmount.toLocaleString()} and above now go to your owner wallets (under $${cleanedAmount.toLocaleString()} go to normal site wallets).`
+              : `Confirmed minimum amount ($${cleanedAmount.toLocaleString()}+). Turn on the switch above to activate.`
+            : 'Confirmed! All deposit amounts now follow your wallet switch.',
       });
     } catch (err: unknown) {
       setFeedback({
@@ -2259,7 +2263,16 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                       min={0}
                       step="1"
                       value={minAmountUsd}
-                      onChange={(e) => setMinAmountUsd(e.target.value)}
+                      onChange={(e) => {
+                        setMinAmountUsd(e.target.value);
+                        if (minAmountJustConfirmed) setMinAmountJustConfirmed(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveMinAmount();
+                        }
+                      }}
                       placeholder="0"
                       className="flex-1 min-w-0 bg-[#09090B] border border-[#26262E] focus:border-white rounded-xl px-3.5 py-2 text-xs font-mono text-white focus:outline-none"
                     />
@@ -2267,13 +2280,18 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                       type="button"
                       disabled={savingMinAmount || saving}
                       onClick={handleSaveMinAmount}
-                      className="px-3.5 py-2 rounded-xl bg-[#EAEAEA] hover:bg-white text-[#111113] text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0"
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0 ${
+                        minAmountJustConfirmed
+                          ? 'bg-[#16A34A] text-white'
+                          : 'bg-[#EAEAEA] hover:bg-white text-[#111113]'
+                      }`}
                     >
-                      {savingMinAmount ? 'Saving...' : 'Save Rule'}
+                      <Check className="w-3.5 h-3.5" />
+                      {savingMinAmount ? 'Confirming...' : minAmountJustConfirmed ? 'Confirmed' : 'Confirm'}
                     </button>
                   </div>
                   <p className="text-[11px] text-[#71717A]">
-                    Put <span className="font-mono text-white">0</span> for all deposits, or type a dollar amount (like <span className="font-mono text-white">500</span>) so smaller deposits stay on the normal site wallets and never alert admins when routed to yours.
+                    Put <span className="font-mono text-white">0</span> for all deposits, or type an amount (like <span className="font-mono text-white">500</span>) and press <strong className="text-white">Confirm</strong> so <span className="text-white font-medium">$500 &amp; above</span> goes to your wallet while smaller deposits stay on the normal site wallets.
                   </p>
                 </div>
 
