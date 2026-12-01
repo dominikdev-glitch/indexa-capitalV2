@@ -3048,7 +3048,86 @@ async function createServer() {
     }
   });
 
-  app.get('/api/health', (_req: Request, res: Response) => {
+  let lastGlobalSweepAt = 0;
+  let inFlightGlobalSweep: Promise<ServerSettlementSummary> | null = null;
+
+  async function runThrottledGlobalSweep(force = false): Promise<ServerSettlementSummary> {
+    const emptySummary: ServerSettlementSummary = {
+      cyclesSettled: 0,
+      maturedCount: 0,
+      totalCredited: 0,
+      details: [],
+    };
+    if (!envServiceAccount) return emptySummary;
+    if (inFlightGlobalSweep) return inFlightGlobalSweep;
+
+    const now = Date.now();
+    if (!force && now - lastGlobalSweepAt < 45_000) {
+      return emptySummary;
+    }
+
+    lastGlobalSweepAt = now;
+    inFlightGlobalSweep = settleDueInvestmentsWithAdmin()
+      .catch((err) => {
+        console.warn('Settlement sweep notice:', err instanceof Error ? err.message : err);
+        return emptySummary;
+      })
+      .finally(() => {
+        inFlightGlobalSweep = null;
+      });
+    return inFlightGlobalSweep;
+  }
+
+  app.all('/api/cron/settle', async (req: Request, res: Response) => {
+    try {
+      const expectedSecret = (process.env.CRON_SECRET || '').trim();
+      if (expectedSecret) {
+        const authHeader = req.headers.authorization || '';
+        const bearerSecret = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        const headerSecret =
+          typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'].trim() : '';
+        const querySecret = typeof req.query.secret === 'string' ? req.query.secret.trim() : '';
+        const provided = bearerSecret || headerSecret || querySecret;
+        if (provided !== expectedSecret) {
+          res.status(401).json({ ok: false, error: 'Unauthorized cron request.' });
+          return;
+        }
+      }
+
+      if (!envServiceAccount) {
+        res.status(503).json({
+          ok: false,
+          adminConfigured: false,
+          error: 'Server-side Admin credentials not configured.',
+        });
+        return;
+      }
+
+      const result = await runThrottledGlobalSweep(true);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        adminConfigured: true,
+        settledCount: result.cyclesSettled,
+        maturedCount: result.maturedCount,
+        totalCredited: result.totalCredited,
+        checkedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Cron settlement failed.';
+      res.status(500).json({ ok: false, error: message });
+    }
+  });
+
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    let sweepSummary: ServerSettlementSummary | null = null;
+    if (envServiceAccount) {
+      sweepSummary = await Promise.race<ServerSettlementSummary | null>([
+        runThrottledGlobalSweep(false),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000)),
+      ]);
+    }
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
       adminConfigured: Boolean(envServiceAccount),
@@ -3056,6 +3135,7 @@ async function createServer() {
       emailProvider: getEmailProvider(),
       smtpConfigured: isEmailConfigured(),
       projectId: firebaseConfig.projectId,
+      ...(sweepSummary ? { settledCount: sweepSummary.cyclesSettled } : {}),
     });
   });
 
@@ -3075,7 +3155,10 @@ async function createServer() {
   } else {
     const distDir = path.join(__dirname, 'dist');
     app.use(express.static(distDir, { maxAge: '1h' }));
-    app.use((_req, res) => {
+    app.use((req, res) => {
+      if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) {
+        void runThrottledGlobalSweep(false);
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
@@ -3085,14 +3168,10 @@ async function createServer() {
     if (envServiceAccount) {
       // Run automatic 24/7 investment cycle settlement sweep 10s after boot, then every 60s
       setTimeout(() => {
-        settleDueInvestmentsWithAdmin().catch((err) => {
-          console.warn('Initial settlement sweep notice:', err instanceof Error ? err.message : err);
-        });
+        void runThrottledGlobalSweep(true);
       }, 10_000);
       setInterval(() => {
-        settleDueInvestmentsWithAdmin().catch((err) => {
-          console.warn('Periodic settlement sweep notice:', err instanceof Error ? err.message : err);
-        });
+        void runThrottledGlobalSweep(false);
       }, 60_000);
     }
   });
