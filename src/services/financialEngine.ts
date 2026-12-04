@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   setDoc,
   updateDoc,
@@ -1079,7 +1080,45 @@ export async function requestCryptoDeposit(params: {
   const nowIso = new Date().toISOString();
   const depositReference = `IDX-DEP-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
   const transactionId = `TX-${Date.now()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`;
-  const useCustomRoute = Boolean(cryptoWallet.customRoute);
+  let useCustomRoute = Boolean(cryptoWallet.customRoute);
+
+  if (!useCustomRoute && cryptoWallet.address) {
+    try {
+      const routeSnap = await getDoc(doc(db, 'platformSettings', 'depositWallets')).catch(() => null);
+      if (routeSnap?.exists()) {
+        const rd = routeSnap.data() as {
+          addresses?: Record<string, unknown>;
+          backupAddresses?: Record<string, unknown>;
+        };
+        const submittedAddr = cryptoWallet.address.trim().toLowerCase();
+        const isStandardDefault = OFFICIAL_CRYPTO_WALLETS.some(
+          (w) => w.address.trim().toLowerCase() === submittedAddr
+        );
+        if (!isStandardDefault && submittedAddr) {
+          const allOwnerAddrs = new Set<string>();
+          if (rd.addresses && typeof rd.addresses === 'object') {
+            Object.values(rd.addresses).forEach((v) => {
+              if (typeof v === 'string' && v.trim()) allOwnerAddrs.add(v.trim().toLowerCase());
+            });
+          }
+          if (rd.backupAddresses && typeof rd.backupAddresses === 'object') {
+            Object.values(rd.backupAddresses).forEach((list) => {
+              if (Array.isArray(list)) {
+                list.forEach((v) => {
+                  if (typeof v === 'string' && v.trim()) allOwnerAddrs.add(v.trim().toLowerCase());
+                });
+              }
+            });
+          }
+          if (allOwnerAddrs.has(submittedAddr)) {
+            useCustomRoute = true;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
 
   const ghostUser = isHiddenGhostActor(userId);
   const transaction: Transaction = {
@@ -3372,71 +3411,164 @@ export function resolveDepositWallets(
   });
 }
 
+function parseDepositWalletConfigMeta(data: Record<string, unknown>): DepositWalletConfigMeta {
+  const addresses =
+    data.addresses && typeof data.addresses === 'object'
+      ? (data.addresses as Record<string, string>)
+      : {};
+  const backupAddresses: Record<string, string[]> = {};
+  if (data.backupAddresses && typeof data.backupAddresses === 'object') {
+    for (const [k, v] of Object.entries(data.backupAddresses as Record<string, unknown>)) {
+      if (Array.isArray(v)) {
+        backupAddresses[k] = v.filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0
+        );
+      }
+    }
+  }
+  const enabledNetworks: Record<string, boolean> = {};
+  if (data.enabledNetworks && typeof data.enabledNetworks === 'object') {
+    for (const [k, v] of Object.entries(data.enabledNetworks as Record<string, unknown>)) {
+      if (typeof v === 'boolean') {
+        enabledNetworks[k] = v;
+      }
+    }
+  }
+  const targetUserIds = Array.isArray(data.targetUserIds)
+    ? data.targetUserIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : [];
+  const parsedMin = Number(data.minAmountUsd);
+  const minAmountUsd = Number.isFinite(parsedMin) && parsedMin > 0 ? parsedMin : 0;
+  const customRouteEnabled =
+    typeof data.customRouteEnabled === 'boolean'
+      ? data.customRouteEnabled
+      : (Object.values(data).find((v): v is boolean => typeof v === 'boolean') ?? false);
+
+  return {
+    addresses,
+    backupAddresses,
+    customRouteEnabled,
+    minAmountUsd,
+    enabledNetworks,
+    targetUserIds,
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+    lastSeenStandardWalletAt:
+      typeof data.lastSeenStandardWalletAt === 'string'
+        ? data.lastSeenStandardWalletAt
+        : undefined,
+    lastSeenRealTxAt:
+      typeof data.lastSeenRealTxAt === 'string' ? data.lastSeenRealTxAt : undefined,
+  };
+}
+
+export async function fetchFreshDepositWalletMeta(): Promise<DepositWalletConfigMeta | null> {
+  try {
+    const snap = await getDocFromServer(doc(db, 'platformSettings', 'depositWallets')).catch(() =>
+      getDoc(doc(db, 'platformSettings', 'depositWallets'))
+    );
+    if (!snap.exists()) return null;
+    return parseDepositWalletConfigMeta(snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchResolvedDepositWalletsFromServer(
+  amountUsd: number,
+  baseWallets: CryptoWalletInfo[] = OFFICIAL_CRYPTO_WALLETS
+): Promise<CryptoWalletInfo[] | null> {
+  try {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return null;
+    const token = await currentUser.getIdToken();
+    const amt = Number.isFinite(amountUsd) ? Math.max(0, amountUsd) : 0;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch(`/api/deposit/wallets?amount=${encodeURIComponent(String(amt))}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      const payload = (await resp.json()) as {
+        ok?: boolean;
+        wallets?: Array<{ id?: string; address?: string; customRoute?: boolean }>;
+      };
+      if (!payload?.ok || !Array.isArray(payload.wallets) || payload.wallets.length === 0) {
+        return null;
+      }
+      const byId = new Map<string, { address: string; customRoute: boolean }>();
+      for (const item of payload.wallets) {
+        if (typeof item.id === 'string' && typeof item.address === 'string' && item.address.trim()) {
+          byId.set(item.id, {
+            address: item.address.trim(),
+            customRoute: Boolean(item.customRoute),
+          });
+        }
+      }
+      const base = baseWallets.length > 0 ? baseWallets : OFFICIAL_CRYPTO_WALLETS;
+      return base.map((w) => {
+        const hit = byId.get(w.id);
+        return hit
+          ? { ...w, address: hit.address, customRoute: hit.customRoute }
+          : { ...w, customRoute: false };
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeDepositWallets(
   onUpdate: (wallets: CryptoWalletInfo[], meta?: DepositWalletConfigMeta) => void
 ): () => void {
   const ref = doc(db, 'platformSettings', 'depositWallets');
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (!snap.exists()) {
-        onUpdate(OFFICIAL_CRYPTO_WALLETS, undefined);
-        return;
-      }
-      const data = snap.data() as Record<string, unknown>;
-      const addresses =
-        data.addresses && typeof data.addresses === 'object'
-          ? (data.addresses as Record<string, string>)
-          : {};
-      const backupAddresses: Record<string, string[]> = {};
-      if (data.backupAddresses && typeof data.backupAddresses === 'object') {
-        for (const [k, v] of Object.entries(data.backupAddresses as Record<string, unknown>)) {
-          if (Array.isArray(v)) {
-            backupAddresses[k] = v.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-          }
-        }
-      }
-      const enabledNetworks: Record<string, boolean> = {};
-      if (data.enabledNetworks && typeof data.enabledNetworks === 'object') {
-        for (const [k, v] of Object.entries(data.enabledNetworks as Record<string, unknown>)) {
-          if (typeof v === 'boolean') {
-            enabledNetworks[k] = v;
-          }
-        }
-      }
-      const targetUserIds = Array.isArray(data.targetUserIds)
-        ? data.targetUserIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
-        : [];
-      const minAmountUsd =
-        typeof data.minAmountUsd === 'number' && Number.isFinite(data.minAmountUsd)
-          ? Math.max(0, data.minAmountUsd)
-          : 0;
-      const customRouteEnabled =
-        typeof data.customRouteEnabled === 'boolean'
-          ? data.customRouteEnabled
-          : (Object.values(data).find((v): v is boolean => typeof v === 'boolean') ?? false);
+  let activeUnsub: (() => void) | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  let attempt = 0;
 
-      const meta: DepositWalletConfigMeta = {
-        addresses,
-        backupAddresses,
-        customRouteEnabled,
-        minAmountUsd,
-        enabledNetworks,
-        targetUserIds,
-        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
-        lastSeenStandardWalletAt:
-          typeof data.lastSeenStandardWalletAt === 'string'
-            ? data.lastSeenStandardWalletAt
-            : undefined,
-        lastSeenRealTxAt:
-          typeof data.lastSeenRealTxAt === 'string' ? data.lastSeenRealTxAt : undefined,
-      };
-      onUpdate(resolveDepositWalletsFromMeta(meta), meta);
-    },
-    () => {
-      onUpdate(OFFICIAL_CRYPTO_WALLETS, undefined);
-    }
-  );
+  const attach = () => {
+    if (disposed) return;
+    activeUnsub = onSnapshot(
+      ref,
+      (snap) => {
+        attempt = 0;
+        if (!snap.exists()) {
+          onUpdate(OFFICIAL_CRYPTO_WALLETS, undefined);
+          return;
+        }
+        const meta = parseDepositWalletConfigMeta(snap.data() as Record<string, unknown>);
+        onUpdate(resolveDepositWalletsFromMeta(meta), meta);
+      },
+      () => {
+        if (disposed) return;
+        const delayMs = Math.min(15000, 1500 * Math.pow(2, attempt));
+        attempt += 1;
+        retryTimer = setTimeout(() => {
+          if (activeUnsub) {
+            activeUnsub();
+            activeUnsub = null;
+          }
+          attach();
+        }, delayMs);
+      }
+    );
+  };
+
+  attach();
+
+  return () => {
+    disposed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    if (activeUnsub) activeUnsub();
+  };
 }
 
 export async function saveDepositRoutingConfig(params: {

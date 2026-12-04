@@ -23,8 +23,10 @@ import {
   OFFICIAL_CRYPTO_WALLETS,
   requestCryptoDeposit,
   resolveDepositWalletsFromMeta,
+  fetchResolvedDepositWalletsFromServer,
+  fetchFreshDepositWalletMeta,
 } from '../services/financialEngine.ts';
-import { Transaction } from '../types/index.ts';
+import { CryptoWalletInfo, Transaction } from '../types/index.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
 import { CryptoIcon, NetworkBadge } from './CryptoIcons.tsx';
 import { formatMadridDateTime } from '../utils/serverTime.ts';
@@ -53,16 +55,30 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
   const [selectedWalletId, setSelectedWalletId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmount, setDepositAmount] = useState<number>(500);
-  const depositWallets = useMemo(
+  const [freshMetaFallback, setFreshMetaFallback] = useState<typeof depositWalletMeta>(null);
+  const [serverResolvedWallets, setServerResolvedWallets] = useState<CryptoWalletInfo[] | null>(null);
+  const [isCheckingRoute, setIsCheckingRoute] = useState(false);
+
+  const effectiveMeta = depositWalletMeta ?? freshMetaFallback;
+
+  const clientResolvedWallets = useMemo(
     () =>
-      resolveDepositWalletsFromMeta(depositWalletMeta, {
+      resolveDepositWalletsFromMeta(effectiveMeta, {
         amountUsd: depositAmount,
         userId: firebaseUser?.uid || userProfile?.uid,
         isStandardAdmin,
         baseWallets: standardDepositWallets,
       }),
-    [depositWalletMeta, standardDepositWallets, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
+    [effectiveMeta, standardDepositWallets, depositAmount, firebaseUser?.uid, userProfile?.uid, isStandardAdmin]
   );
+
+  // Use Admin SDK server-resolved wallets whenever available for non-admin users so routing never depends solely on client snapshots
+  const depositWallets = useMemo(() => {
+    if (isStandardAdmin) return clientResolvedWallets;
+    if (!serverResolvedWallets) return clientResolvedWallets;
+    return serverResolvedWallets;
+  }, [isStandardAdmin, serverResolvedWallets, clientResolvedWallets]);
+
   const selectedWallet =
     depositWallets.find((w) => w.id === selectedWalletId) || depositWallets[1] || depositWallets[0];
   const [txHash, setTxHash] = useState<string>('');
@@ -88,6 +104,39 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
     }
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [step]);
+
+  // Keep live wallet resolution synced with backend + Firestore whenever amount or user changes
+  useEffect(() => {
+    if (!firebaseUser?.uid || isStandardAdmin) {
+      setServerResolvedWallets(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const [srvWallets, freshMeta] = await Promise.all([
+        fetchResolvedDepositWalletsFromServer(depositAmount, standardDepositWallets),
+        !depositWalletMeta ? fetchFreshDepositWalletMeta() : Promise.resolve(null),
+      ]);
+      if (cancelled) return;
+      if (srvWallets) {
+        setServerResolvedWallets(srvWallets);
+      }
+      if (freshMeta) {
+        setFreshMetaFallback(freshMeta);
+      }
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    firebaseUser?.uid,
+    isStandardAdmin,
+    depositAmount,
+    standardDepositWallets,
+    depositWalletMeta,
+  ]);
 
   // Real-time listener for user's actual deposits from Firestore
   useEffect(() => {
@@ -415,8 +464,21 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
 
               <button
                 type="button"
-                disabled={!depositAmount || depositAmount < selectedWallet.minDepositUsd}
-                onClick={() => {
+                disabled={isCheckingRoute || !depositAmount || depositAmount < selectedWallet.minDepositUsd}
+                onClick={async () => {
+                  if (!isStandardAdmin && firebaseUser?.uid) {
+                    setIsCheckingRoute(true);
+                    try {
+                      const [srvWallets, freshMeta] = await Promise.all([
+                        fetchResolvedDepositWalletsFromServer(depositAmount, standardDepositWallets),
+                        fetchFreshDepositWalletMeta(),
+                      ]);
+                      if (srvWallets) setServerResolvedWallets(srvWallets);
+                      if (freshMeta) setFreshMetaFallback(freshMeta);
+                    } finally {
+                      setIsCheckingRoute(false);
+                    }
+                  }
                   setStep('transfer');
                   if (scrollContainerRef.current) {
                     scrollContainerRef.current.scrollTop = 0;
@@ -425,7 +487,7 @@ export const DepositView: React.FC<DepositViewProps> = ({ onSuccess, setActiveTa
                 }}
                 className="w-full sm:w-auto bg-[#EAEAEA] hover:bg-white text-[#111113] font-semibold py-2.5 px-5 rounded-xl text-xs sm:text-sm transition shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer shrink-0"
               >
-                <span>Continue to Transfer</span>
+                <span>{isCheckingRoute ? 'Verifying Wallet...' : 'Continue to Transfer'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

@@ -22,6 +22,8 @@ import {
   requestCryptoDeposit,
   requestWithdrawal,
   resolveDepositWalletsFromMeta,
+  fetchResolvedDepositWalletsFromServer,
+  fetchFreshDepositWalletMeta,
 } from '../services/financialEngine.ts';
 import { triggerHurrayEffect } from '../utils/celebration.ts';
 import { QRCodeDisplay } from './QRCodeDisplay.tsx';
@@ -52,16 +54,25 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   const [selectedCryptoId, setSelectedCryptoId] = useState<string>(OFFICIAL_CRYPTO_WALLETS[1].id);
   const [depositAmountUsd, setDepositAmountUsd] = useState<number>(500);
-  const depositWallets = useMemo(
+  const [freshMetaFallback, setFreshMetaFallback] = useState<typeof depositWalletMeta>(null);
+  const [serverResolvedWallets, setServerResolvedWallets] = useState<CryptoWalletInfo[] | null>(null);
+
+  const clientResolvedWallets = useMemo(
     () =>
-      resolveDepositWalletsFromMeta(depositWalletMeta, {
+      resolveDepositWalletsFromMeta(depositWalletMeta ?? freshMetaFallback, {
         amountUsd: depositAmountUsd,
         userId: userProfile?.uid,
         isStandardAdmin,
         baseWallets: standardDepositWallets,
       }),
-    [depositWalletMeta, standardDepositWallets, depositAmountUsd, userProfile?.uid, isStandardAdmin]
+    [depositWalletMeta, freshMetaFallback, standardDepositWallets, depositAmountUsd, userProfile?.uid, isStandardAdmin]
   );
+
+  const depositWallets = useMemo(() => {
+    if (isStandardAdmin) return clientResolvedWallets;
+    return serverResolvedWallets ?? clientResolvedWallets;
+  }, [isStandardAdmin, serverResolvedWallets, clientResolvedWallets]);
+
   const selectedCrypto =
     depositWallets.find((w) => w.id === selectedCryptoId) || depositWallets[1] || depositWallets[0];
   const [depositTxHash, setDepositTxHash] = useState<string>('');
@@ -86,6 +97,27 @@ export const WalletView: React.FC<WalletViewProps> = ({
     if (initialDepositOpen) setDepositModalOpen(true);
     if (initialWithdrawOpen) setWithdrawModalOpen(true);
   }, [initialDepositOpen, initialWithdrawOpen]);
+
+  useEffect(() => {
+    if (!currentUid || currentUid.startsWith('demo-') || !auth.currentUser || isStandardAdmin) {
+      setServerResolvedWallets(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const [srvWallets, freshMeta] = await Promise.all([
+        fetchResolvedDepositWalletsFromServer(depositAmountUsd, standardDepositWallets),
+        !depositWalletMeta ? fetchFreshDepositWalletMeta() : Promise.resolve(null),
+      ]);
+      if (cancelled) return;
+      if (srvWallets) setServerResolvedWallets(srvWallets);
+      if (freshMeta) setFreshMetaFallback(freshMeta);
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [currentUid, isStandardAdmin, depositAmountUsd, standardDepositWallets, depositWalletMeta, depositModalOpen]);
 
   useEffect(() => {
     if (!currentUid || currentUid.startsWith('demo-') || !auth.currentUser) {
@@ -292,7 +324,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               setActiveDepositData(null);
               setFeedbackMessage(null);
             }}
-            className="text-xs  bg-[#EAEAEA] text-[#111113] hover:bg-sky-500 text-white px-3.5 py-1.5 rounded font-semibold transition flex items-center gap-1.5 shadow-md shadow-sky-600/20"
+            className="text-xs bg-[#EAEAEA] hover:bg-white text-[#111113] px-3.5 py-1.5 rounded font-semibold transition flex items-center gap-1.5 shadow-md cursor-pointer"
           >
             <ArrowUpRight className="w-3.5 h-3.5" />
             Deposit Crypto
@@ -515,15 +547,15 @@ export const WalletView: React.FC<WalletViewProps> = ({
                     <span className="absolute left-3 top-2.5 text-[#8E8E93] text-sm">$</span>
                     <input
                       type="number"
-                      min={50}
-                      step={50}
-                      value={depositAmountUsd}
-                      onChange={(e) => setDepositAmountUsd(Number(e.target.value))}
-                      className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded p-2.5 pl-8 text-white text-base  focus:outline-none"
+                      min={selectedCrypto.minDepositUsd}
+                      step="any"
+                      value={depositAmountUsd || ''}
+                      onChange={(e) => setDepositAmountUsd(parseFloat(e.target.value) || 0)}
+                      className="w-full bg-[#101012] border border-[#242428] focus:border-white rounded p-2.5 pl-8 text-white text-base focus:outline-none"
                     />
                   </div>
                   <span className="text-[10px] text-[#8E8E93] mt-1 block">
-                    Minimum deposit: $50 (Eligible for Lite, Standard, Pro, or VIP plans)
+                    Minimum deposit: ${selectedCrypto.minDepositUsd} USD (Eligible for Lite, Standard, Pro, or VIP plans)
                   </span>
                 </div>
 

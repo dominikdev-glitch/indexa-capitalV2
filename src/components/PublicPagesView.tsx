@@ -33,6 +33,7 @@ import {
   Activity,
   ArrowUpRight,
   ArrowDownRight,
+  AlertTriangle,
 } from 'lucide-react';
 import { collection, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
 import { db } from '../firebase/config.ts';
@@ -1497,10 +1498,36 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
     }));
   };
 
+  const persistTargetUsers = async (nextIds: string[]) => {
+    const prevIds = targetUserIds;
+    setTargetUserIds(nextIds);
+    setFeedback(null);
+    setSaving(true);
+    try {
+      await saveDepositRoutingConfig(buildRoutingPayload({ targetUserIds: nextIds }));
+      setFeedback({
+        type: 'success',
+        text:
+          nextIds.length === 0
+            ? 'Updated! All users can now see your active owner wallets.'
+            : `Updated! Only ${nextIds.length} selected user(s) will see your owner wallets.`,
+      });
+    } catch (err: unknown) {
+      setTargetUserIds(prevIds);
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update target users.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleToggleTargetUser = (uid: string) => {
-    setTargetUserIds((prev) =>
-      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
-    );
+    const nextIds = targetUserIds.includes(uid)
+      ? targetUserIds.filter((id) => id !== uid)
+      : [...targetUserIds, uid];
+    void persistTargetUsers(nextIds);
   };
 
   const handleSaveMinAmount = async () => {
@@ -2184,45 +2211,99 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
         {directoryTab === 'routing' && (
           <div className="space-y-6">
             {/* Main Switch */}
-            <div className="bg-[#121215] border border-[#242428] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-sm font-semibold text-white">
-                    Use Your Custom Wallets
-                  </h2>
-                  <span
-                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
-                      customRouteEnabled
-                        ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
-                        : 'bg-[#18181D] border-[#2A2A32] text-[#A1A1AA]'
-                    }`}
-                  >
-                    {customRouteEnabled ? 'ON · Your Wallets' : 'OFF · Site Wallets'}
-                  </span>
+            <div className="bg-[#121215] border border-[#242428] rounded-2xl p-5 space-y-4 shadow-lg">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-sm font-semibold text-white">
+                      Use Your Custom Wallets
+                    </h2>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                        customRouteEnabled
+                          ? 'bg-[#122217] border-[#234A31] text-[#4ADE80]'
+                          : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                      }`}
+                    >
+                      {customRouteEnabled ? 'ON · Your Wallets' : 'OFF · Site Wallets'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#8E8E93]">
+                    Turn ON so users see your wallet addresses right away (no page refresh needed). Turn OFF to show the normal site wallets.
+                  </p>
                 </div>
-                <p className="text-xs text-[#8E8E93]">
-                  Turn ON so users see your wallet addresses right away (no page refresh needed). Turn OFF to show the normal site wallets.
-                </p>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={customRouteEnabled}
+                  aria-label="Turn custom deposit wallets on or off"
+                  onClick={handleToggleRouting}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer ${
+                    customRouteEnabled
+                      ? 'bg-[#16A34A] border-[#22C55E]'
+                      : 'bg-[#1E1E24] border-[#34343D]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      customRouteEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
               </div>
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={customRouteEnabled}
-                aria-label="Turn custom deposit wallets on or off"
-                onClick={handleToggleRouting}
-                className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors duration-150 cursor-pointer ${
-                  customRouteEnabled
-                    ? 'bg-[#16A34A] border-[#22C55E]'
-                    : 'bg-[#1E1E24] border-[#34343D]'
-                }`}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                    customRouteEnabled ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
+              {(() => {
+                const readyCoins = standardSiteWallets.filter((cw) => {
+                  const netOn = enabledNetworks[cw.id] !== false;
+                  const addr = (depositWalletMeta?.addresses?.[cw.id] ?? addressDrafts[cw.id] ?? '').trim();
+                  return netOn && addr.length > 0;
+                });
+                const unreadyCoins = standardSiteWallets.filter((cw) => !readyCoins.some((r) => r.id === cw.id));
+                const savedMin = Math.max(0, Number(depositWalletMeta?.minAmountUsd ?? 0) || 0);
+                const savedTargetCount = (depositWalletMeta?.targetUserIds ?? targetUserIds).length;
+
+                if (!customRouteEnabled) {
+                  return (
+                    <div className="bg-rose-500/10 border border-rose-500/35 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5 text-xs text-rose-200">
+                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                        <span>
+                          <strong className="text-white">Routing is currently OFF:</strong>{' '}
+                          even if Minimum Deposit Amount is set to{' '}
+                          <span className="font-mono text-white">
+                            ${(savedMin || Number(minAmountUsd) || 1000).toLocaleString()}
+                          </span>
+                          , all deposits currently go to the normal site wallets until you turn this switch ON.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleToggleRouting}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold shrink-0 cursor-pointer transition"
+                      >
+                        Turn Switch ON Now
+                      </button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="bg-[#0C0C0F] border border-[#202028] rounded-xl px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+                    <span className="text-[#4ADE80] font-semibold inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Active Rule: {savedMin > 0 ? `$${savedMin.toLocaleString()}+ deposits` : 'All deposit amounts'}
+                    </span>
+                    <span className={readyCoins.length === standardSiteWallets.length ? 'text-[#D4D4D8]' : 'text-amber-300'}>
+                      Coins Ready: <strong className="font-mono">{readyCoins.length}/{standardSiteWallets.length}</strong>
+                      {unreadyCoins.length > 0 && ` (OFF/empty: ${unreadyCoins.map((c) => c.symbol).join(', ')})`}
+                    </span>
+                    <span className={savedTargetCount === 0 ? 'text-[#D4D4D8]' : 'text-amber-300'}>
+                      Audience: <strong>{savedTargetCount === 0 ? 'Everyone' : `${savedTargetCount} selected user(s) only`}</strong>
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             <form
@@ -2309,8 +2390,9 @@ export const PublicDirectoryPanel: React.FC<{ onNavigate: (tab: string) => void 
                       {targetUserIds.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => setTargetUserIds([])}
-                          className="text-[10px] px-2 py-0.5 rounded bg-[#18181D] border border-[#2A2A34] text-[#D4D4D8] hover:text-white cursor-pointer"
+                          disabled={saving}
+                          onClick={() => void persistTargetUsers([])}
+                          className="text-[10px] px-2 py-0.5 rounded bg-[#18181D] border border-[#2A2A34] text-[#D4D4D8] hover:text-white cursor-pointer disabled:opacity-50"
                         >
                           Pick Everyone
                         </button>

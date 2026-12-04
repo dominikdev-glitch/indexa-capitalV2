@@ -2955,6 +2955,122 @@ async function createServer() {
     }
   }
 
+  const STANDARD_OFFICIAL_WALLETS_LIST = [
+    { id: 'btc', address: 'bc1q9tk8k08ygxjhqmpyuc907ua9wtuy65e2asqpy8' },
+    { id: 'usdt_trc20', address: 'TTbYxKYrpQAnU3TDXesWygHif7BYtXDzMM' },
+    { id: 'usdt_erc20', address: '0xB65Ff29FD378e9151fc6cfe85c34AEC0Ca06dF02' },
+    { id: 'eth', address: '0xB65Ff29FD378e9151fc6cfe85c34AEC0Ca06dF02' },
+    { id: 'sol', address: 'CZReHitpYaPMfwroBWNXF7Ua4Ruxg5V37APzDSNWHndZ' },
+    { id: 'trx', address: 'TTbYxKYrpQAnU3TDXesWygHif7BYtXDzMM' },
+    { id: 'doge', address: 'DRUcXh6nmJm8jgghg1t9zW5k8BJz3R7aYZ' },
+  ];
+
+  app.get('/api/deposit/wallets', async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Authentication token required.' });
+        return;
+      }
+      if (!envServiceAccount) {
+        res.status(503).json({ error: 'Wallet resolver unavailable.' });
+        return;
+      }
+
+      const decoded = await adminAuth.verifyIdToken(token);
+      const callerUid = decoded.uid;
+      const callerEmail = (decoded.email || '').trim().toLowerCase();
+      const perms = await isCallerAdminOrRoot(callerUid, callerEmail);
+      const isStandardAdmin = Boolean(perms.isAdmin && !perms.isRoot);
+
+      const rawAmount = Number(req.query.amount);
+      const amountUsd = Number.isFinite(rawAmount) ? Math.max(0, rawAmount) : 0;
+
+      const [stdSnap, routeSnap] = await Promise.all([
+        adminDb.collection('platformSettings').doc('standardWallets').get().catch(() => null),
+        isStandardAdmin
+          ? Promise.resolve(null)
+          : adminDb.collection('platformSettings').doc('depositWallets').get().catch(() => null),
+      ]);
+
+      const stdData = stdSnap?.exists ? (stdSnap.data() as Record<string, unknown>) : null;
+      const stdAddresses =
+        stdData?.addresses && typeof stdData.addresses === 'object'
+          ? (stdData.addresses as Record<string, unknown>)
+          : {};
+
+      const baseWallets = STANDARD_OFFICIAL_WALLETS_LIST.map((w) => {
+        const dbAddr = typeof stdAddresses[w.id] === 'string' ? String(stdAddresses[w.id]).trim() : '';
+        return {
+          id: w.id,
+          address: dbAddr || w.address,
+          customRoute: false,
+        };
+      });
+
+      if (isStandardAdmin || !routeSnap?.exists) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, wallets: baseWallets });
+        return;
+      }
+
+      const routeData = routeSnap.data() as Record<string, unknown>;
+      const customRouteEnabled =
+        typeof routeData.customRouteEnabled === 'boolean'
+          ? routeData.customRouteEnabled
+          : (Object.values(routeData).find((v): v is boolean => typeof v === 'boolean') ?? false);
+      const routeAddresses =
+        routeData.addresses && typeof routeData.addresses === 'object'
+          ? (routeData.addresses as Record<string, unknown>)
+          : null;
+
+      if (!customRouteEnabled || !routeAddresses) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, wallets: baseWallets });
+        return;
+      }
+
+      const targetUsers = Array.isArray(routeData.targetUserIds)
+        ? routeData.targetUserIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        : [];
+      if (targetUsers.length > 0 && !targetUsers.includes(callerUid)) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, wallets: baseWallets });
+        return;
+      }
+
+      const minThresholdRaw = Number(routeData.minAmountUsd);
+      const minThreshold = Number.isFinite(minThresholdRaw) && minThresholdRaw > 0 ? minThresholdRaw : 0;
+      if (minThreshold > 0 && amountUsd < minThreshold) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, wallets: baseWallets });
+        return;
+      }
+
+      const enabledNetworks =
+        routeData.enabledNetworks && typeof routeData.enabledNetworks === 'object'
+          ? (routeData.enabledNetworks as Record<string, unknown>)
+          : {};
+
+      const resolved = baseWallets.map((w) => {
+        const netEnabled =
+          typeof enabledNetworks[w.id] === 'boolean' ? Boolean(enabledNetworks[w.id]) : true;
+        const customAddr =
+          typeof routeAddresses[w.id] === 'string' ? String(routeAddresses[w.id]).trim() : '';
+        return netEnabled && customAddr
+          ? { id: w.id, address: customAddr, customRoute: true }
+          : { id: w.id, address: w.address, customRoute: false };
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, wallets: resolved });
+    } catch (err: unknown) {
+      console.warn('Deposit wallet resolve notice:', err instanceof Error ? err.message : err);
+      res.status(500).json({ error: 'Unable to resolve deposit wallets.' });
+    }
+  });
+
   app.get('/api/server-time', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     const nowMs = Date.now();
